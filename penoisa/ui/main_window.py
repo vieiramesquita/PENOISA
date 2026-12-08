@@ -1280,12 +1280,12 @@ class PenoisaMainWindow(QMainWindow):
             running = self.output_engine.is_running
             if running:
                 txt = (
-                    "🔊 Drop de Sub-Bass no talo!"
+                    "🔊 Solta o grave no poleiro!"
                     if om.output_rms_db > -34.0
-                    else "🎧 Aguardando batida na saída..."
+                    else "🎧 DJ Penosa esperando a batida..."
                 )
             else:
-                txt = f"🔊 Pronto p/ {self.output_profile.preset_name}!"
+                txt = f"🔊 Pronta p/ {self.output_profile.preset_name}!"
             return "edm", om.output_rms_db, running, txt
 
         if not self.engine.is_running:
@@ -1293,33 +1293,33 @@ class PenoisaMainWindow(QMainWindow):
             if fx_mode in ("radio", "megaphone", "telephone"):
                 return "radio", -96.0, False, "📻 Rádio armado — aperte Iniciar!"
             if fx_mode in ("robot", "cyborg"):
-                return "cyborg", -96.0, False, "👾 Ciborgue em standby!"
-            return "studio", -96.0, False, "😴 Em standby — aperte Iniciar!"
+                return "cyborg", -96.0, False, "👾 Cyber-Penosa em standby!"
+            return "studio", -96.0, False, "🐔 No poleiro — aperte Iniciar!"
 
         m = self.engine.metrics
         if self.engine.is_calibrating:
-            return "studio", m.input_rms_db, True, "🤫 Shhh... mapeando ruído da sala!"
+            return "studio", m.input_rms_db, True, "🤫 Shhh... Penosa ouvindo a sala!"
 
         if self.profile.bypass:
             return "studio", m.input_rms_db, True, "⚠ A/B Bypass: áudio cru do mic"
 
         fx_mode = self.profile.voice_fx.mode
         if fx_mode in ("radio", "megaphone", "telephone"):
-            txt = "📻 Câmbio! Na escuta! Roger!" if m.output_rms_db > -40.0 else "📻 Frequência limpa, câmbio..."
+            txt = "📻 Câmbio, galinheiro na escuta! Roger!" if m.output_rms_db > -40.0 else "📻 Frequência limpa, câmbio..."
             return "radio", m.output_rms_db, True, txt
         if fx_mode in ("robot", "cyborg"):
             txt = (
-                f"👾 OVERCLOCK GRAVE ({self.profile.voice_fx.pitch_semitones:+.1f} st)!"
+                f"👾 CYBER-PENOSA ({self.profile.voice_fx.pitch_semitones:+.1f} st)!"
                 if fx_mode == "cyborg"
-                else "🤖 PROCESSAMENTO SINTÉTICO ATIVO"
+                else "🤖 PENAS SINTÉTICAS EM OVERCLOCK"
             )
             return "cyborg", m.output_rms_db, True, txt
 
         if self.profile.denoiser.aec_enabled and m.aec_far_active and m.aec_erle_db >= 2.0:
-            return "studio", m.output_rms_db, True, f"🛡 Eco do fone bloqueado (-{m.aec_erle_db:.0f} dB)!"
+            return "studio", m.output_rms_db, True, f"🛡 Eco bicado pra fora (-{m.aec_erle_db:.0f} dB)!"
         if m.output_rms_db > -38.0:
-            return "studio", m.output_rms_db, True, "🎙 Voz cristalina em 48 kHz!"
-        return "studio", m.output_rms_db, True, "✨ Ruído da sala evaporado!"
+            return "studio", m.output_rms_db, True, "🐔 Voz cristalina em 48 kHz!"
+        return "studio", m.output_rms_db, True, "✨ Penas alinhadas, ruído zero!"
 
     def _update_telemetry(self) -> None:
         if self.engine.is_calibrating:

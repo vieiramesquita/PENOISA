@@ -3,6 +3,11 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.1] - 2026-12-08
+
+### Changed
+- Replaced the mascot with **Penosa** 🐔🎧 — our futuristic acoustic robo-chicken with a holographic equalizer comb across all 4 pixel-consistent reactive modes (`Penosa Studio`, `Penosa Rádio`, `Cyber-Penosa`, `DJ Penosa Bass`), updated app/tray icon, playful speech bubbles, and GitHub README showcase.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

@@ -26,35 +26,35 @@ MODE_THEMES: dict[str, dict[str, str]] = {
         "file": "mascot_studio.png",
         "accent": "#00d4ff",
         "glow": "#0ea5e9",
-        "badge": "STUDIO 48 kHz",
+        "badge": "PENOSA STUDIO",
     },
     "radio": {
         "file": "mascot_radio.png",
         "accent": "#f59e0b",
         "glow": "#fbbf24",
-        "badge": "MODO RÁDIO",
+        "badge": "PENOSA RÁDIO",
     },
     "cyborg": {
         "file": "mascot_cyborg.png",
         "accent": "#d946ef",
         "glow": "#f43f5e",
-        "badge": "CYBORG OVERCLOCK",
+        "badge": "CYBER-PENOSA",
     },
     "edm": {
         "file": "mascot_edm.png",
         "accent": "#22c55e",
         "glow": "#00d4ff",
-        "badge": "CLUB BASS DROP",
+        "badge": "DJ PENOSA BASS",
     },
 }
 
 BOOP_QUIPS = [
-    "🦊 Biiip! Frequências alinhadas!",
-    "🎧 48 kHz de pura paz acústica!",
-    "⚡ Zero VRAM, 100% estilo!",
-    "🎙 Seu Fifine nunca soou tão bem!",
-    "🛡 Nenhum eco escapa de mim!",
-    "🔊 Solta o grave que eu seguro!",
+    "🐔 Cóóó-48kHz! Penas alinhadas!",
+    "🎧 A Penosa mais silenciosa do Brasil!",
+    "⚡ Zero VRAM, 100% pena e potência!",
+    "🎙 Pó-pó-pó... áudio cristalino!",
+    "🛡 Nenhum eco escapa do meu bico!",
+    "🔊 Solta o grave no poleiro!",
 ]
 
 
@@ -184,7 +184,7 @@ class MascotStageWidget(QWidget):
         lay.setSpacing(6)
         lay.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
 
-        self.badge = QLabel("STUDIO 48 kHz")
+        self.badge = QLabel("PENOSA STUDIO")
         self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.badge.setStyleSheet(
             "background-color: #0a2e38; border: 1px solid #00d4ff; border-radius: 10px;"
@@ -194,7 +194,7 @@ class MascotStageWidget(QWidget):
         self.canvas = _MascotCanvas()
         self.canvas.set_boop_callback(self._trigger_boop)
 
-        self.bubble = QLabel("😴 Em standby — aperte Iniciar!")
+        self.bubble = QLabel("🐔 No poleiro — aperte Iniciar!")
         self.bubble.setWordWrap(True)
         self.bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.bubble.setMinimumHeight(38)
@@ -203,7 +203,7 @@ class MascotStageWidget(QWidget):
             "padding: 6px 8px; font-size: 11px; color: #c9d1d9;"
         )
 
-        self.lbl_hint = QLabel("Clique no Peno para um boop 🦊")
+        self.lbl_hint = QLabel("Clique na Penosa para um boop 🐔")
         self.lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_hint.setStyleSheet("color: #6e7681; font-size: 10px;")
 

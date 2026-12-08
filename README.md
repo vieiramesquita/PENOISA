@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="penoisa/assets/mascot_studio.png" width="220" alt="Peno — Mascote oficial do PENOISA" />
+  <img src="penoisa/assets/mascot_studio.png" width="230" alt="Penosa — Mascote oficial do PENOISA" />
 </p>
 
 <h1 align="center">PENOISA — Personal Noise Filtering & Audio Improvement</h1>
@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.0-00d4ff?style=for-the-badge" alt="Version 0.3.0" />
+  <img src="https://img.shields.io/badge/version-0.3.1-00d4ff?style=for-the-badge" alt="Version 0.3.1" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
@@ -17,11 +17,11 @@
 
 ---
 
-## Conheça o Peno (Interface Reativa ao Vivo)
+## Conheça a Penosa 🐔🎧 (Interface Reativa ao Vivo)
 
-O **Peno** reage a 30 FPS ao volume da sua voz/música, ao bloqueio de eco (AEC) e troca automaticamente de visual e paleta neon conforme o modo ativo:
+A **Penosa** — nossa galinha acústica futurista com crista de equalizador holográfico — reage a 30 FPS ao volume da sua voz/música, ao bloqueio de eco (AEC) e troca automaticamente de visual e paleta neon conforme o modo ativo:
 
-| ✨ Studio Cristalino | 📻 Rádio / Walkie-Talkie | 👾 Robô / Ciborgue Grave | 🔊 Música Eletrônica |
+| ✨ Penosa Studio | 📻 Penosa Rádio | 👾 Cyber-Penosa | 🔊 DJ Penosa Bass |
 | :---: | :---: | :---: | :---: |
 | <img src="penoisa/assets/mascot_studio.png" width="170" /> | <img src="penoisa/assets/mascot_radio.png" width="170" /> | <img src="penoisa/assets/mascot_cyborg.png" width="170" /> | <img src="penoisa/assets/mascot_edm.png" width="170" /> |
 
