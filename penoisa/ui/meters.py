@@ -99,7 +99,11 @@ class DualSpectrumWidget(QWidget):
         self._in_spec = np.full(48, -80.0, dtype=np.float32)
         self._out_spec = np.full(48, -80.0, dtype=np.float32)
         self._notch_freqs: list[float] = []
-        self.setMinimumHeight(140)
+        self._accent_color = QColor("#00d4ff")
+        self.setMinimumHeight(148)
+
+    def set_accent_color(self, hex_color: str) -> None:
+        self._accent_color = QColor(hex_color)
 
     def update_spectra(
         self,
@@ -124,7 +128,7 @@ class DualSpectrumWidget(QWidget):
 
         w = self.width()
         h = self.height()
-        pad_l, pad_r, pad_t, pad_b = 10, 10, 14, 22
+        pad_l, pad_r, pad_t, pad_b = 10, 10, 16, 26
         plot_w = max(w - pad_l - pad_r, 40)
         plot_h = max(h - pad_t - pad_b, 40)
 
@@ -201,20 +205,20 @@ class DualSpectrumWidget(QWidget):
             1.4,
         )
 
-        # 2. Processed PENOISA output spectrum (vibrant cyan)
-        _draw_curve(
-            self._out_spec,
-            QColor(0, 212, 255, 240),
-            QColor(0, 212, 255, 78),
-            QColor(0, 212, 255, 8),
-            2.0,
-        )
+        # 2. Processed PENOISA output spectrum (synced to mascot mode neon accent!)
+        line_c = QColor(self._accent_color)
+        line_c.setAlpha(245)
+        fill_top = QColor(self._accent_color)
+        fill_top.setAlpha(82)
+        fill_bot = QColor(self._accent_color)
+        fill_bot.setAlpha(8)
+        _draw_curve(self._out_spec, line_c, fill_top, fill_bot, 2.1)
 
         # Legend in top-right corner
         p.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         p.setPen(QColor("#f59e0b"))
         p.drawText(w - 175, 4, 80, 14, Qt.AlignmentFlag.AlignRight, "● Cru (Mic)")
-        p.setPen(QColor("#00d4ff"))
+        p.setPen(self._accent_color)
         p.drawText(w - 92, 4, 84, 14, Qt.AlignmentFlag.AlignRight, "● PENOISA")
 
         p.end()

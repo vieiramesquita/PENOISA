@@ -153,6 +153,14 @@ def test_ui_offscreen_smoke() -> None:
     assert win.cmb_output.count() >= 1
     win._select_preset("Rádio / Walkie-Talkie")
     assert win.profile.voice_fx.mode == "radio"
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "radio"
+    win._select_preset("Ciborgue Grave")
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "cyborg"
+    win.tabs.setCurrentIndex(3)
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "edm"
     win._select_output_preset("Eletrônica / Club Punch")
     assert win.output_profile.psycho_bass > 0.4
     win.engine.stop()

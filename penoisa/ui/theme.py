@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
+
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 
 
 DARK_STUDIO_QSS = """
@@ -242,7 +246,28 @@ QProgressBar::chunk {
 
 
 def create_app_icon(active: bool = True) -> QIcon:
-    """Create a crisp vector-like audio waveform icon for Window and System Tray."""
+    """Return the official PENOISA mascot icon with a subtle live status dot (with vector fallback)."""
+    icon_path = ASSETS_DIR / "app_icon.png"
+    if icon_path.exists():
+        base = QPixmap(str(icon_path)).scaled(
+            64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+        pm = QPixmap(64, 64)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not active:
+            p.setOpacity(0.68)
+        p.drawPixmap(0, 0, base)
+        p.setOpacity(1.0)
+        # Live status indicator dot in bottom-right corner
+        dot_col = QColor("#22c55e" if active else "#6e7681")
+        p.setBrush(dot_col)
+        p.setPen(QPen(QColor("#0d1117"), 2.5))
+        p.drawEllipse(46, 46, 15, 15)
+        p.end()
+        return QIcon(pm)
+
     size = 64
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
@@ -261,7 +286,6 @@ def create_app_icon(active: bool = True) -> QIcon:
     p.setPen(QPen(QColor("#00d4ff" if active else "#6e7681"), 3))
     p.drawRoundedRect(3, 3, size - 6, size - 6, 14, 14)
 
-    # Stylized waveform bars
     bar_color = QColor("#00d4ff" if active else "#8b949e")
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(bar_color)

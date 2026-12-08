@@ -1,0 +1,248 @@
+"""Interactive live-reactive mascot stage widget for PENOISA."""
+
+from __future__ import annotations
+
+import math
+import random
+from pathlib import Path
+
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+
+
+ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+
+MODE_THEMES: dict[str, dict[str, str]] = {
+    "studio": {
+        "file": "mascot_studio.png",
+        "accent": "#00d4ff",
+        "glow": "#0ea5e9",
+        "badge": "STUDIO 48 kHz",
+    },
+    "radio": {
+        "file": "mascot_radio.png",
+        "accent": "#f59e0b",
+        "glow": "#fbbf24",
+        "badge": "MODO RÁDIO",
+    },
+    "cyborg": {
+        "file": "mascot_cyborg.png",
+        "accent": "#d946ef",
+        "glow": "#f43f5e",
+        "badge": "CYBORG OVERCLOCK",
+    },
+    "edm": {
+        "file": "mascot_edm.png",
+        "accent": "#22c55e",
+        "glow": "#00d4ff",
+        "badge": "CLUB BASS DROP",
+    },
+}
+
+BOOP_QUIPS = [
+    "🦊 Biiip! Frequências alinhadas!",
+    "🎧 48 kHz de pura paz acústica!",
+    "⚡ Zero VRAM, 100% estilo!",
+    "🎙 Seu Fifine nunca soou tão bem!",
+    "🛡 Nenhum eco escapa de mim!",
+    "🔊 Solta o grave que eu seguro!",
+]
+
+
+class _MascotCanvas(QWidget):
+    """Paints the mascot portrait with voice-reactive neon halo, breathing bounce, and circular clip."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setMinimumSize(186, 186)
+        self.setMaximumSize(210, 210)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._pixmaps: dict[str, QPixmap] = {}
+        for key, spec in MODE_THEMES.items():
+            p = ASSETS_DIR / spec["file"]
+            if p.exists():
+                self._pixmaps[key] = QPixmap(str(p))
+
+        self._mode = "studio"
+        self._energy = 0.0  # 0.0 .. 1.0 smoothed vocal/music energy
+        self._tick = 0.0
+        self._boop_vel = 0.0
+        self._running = False
+        self._on_boop = None
+
+    def set_boop_callback(self, cb) -> None:
+        self._on_boop = cb
+
+    def set_state(self, mode: str, energy: float, running: bool) -> None:
+        self._mode = mode if mode in MODE_THEMES else "studio"
+        self._running = running
+        # Smooth attack/release for snappy neon pulse
+        alpha = 0.45 if energy > self._energy else 0.18
+        self._energy = self._energy + alpha * (max(0.0, min(1.0, energy)) - self._energy)
+        self._tick += 0.11
+        if self._boop_vel > 0.01:
+            self._boop_vel *= 0.84
+        else:
+            self._boop_vel = 0.0
+        self.update()
+
+    def mousePressEvent(self, event) -> None:
+        self._boop_vel = 1.0
+        if self._on_boop is not None:
+            self._on_boop()
+        self.update()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+
+        w, h = self.width(), self.height()
+        cx, cy = w * 0.5, h * 0.5
+        base_r = min(w, h) * 0.41
+
+        theme = MODE_THEMES.get(self._mode, MODE_THEMES["studio"])
+        accent = QColor(theme["accent"])
+        glow = QColor(theme["glow"])
+
+        # Voice-reactive halo pulse + subtle idle breathing + click boop
+        breath = math.sin(self._tick) * 2.2
+        bounce = self._energy * 6.5 + self._boop_vel * 8.0
+        halo_r = base_r + 10.0 + self._energy * 14.0 + self._boop_vel * 10.0
+
+        # 1. Outer reactive radial glow
+        grad = QRadialGradient(cx, cy, halo_r + 8.0)
+        glow_alpha = int(55 + (125 if self._running else 25) * (0.35 + self._energy * 0.65))
+        g1 = QColor(glow)
+        g1.setAlpha(min(glow_alpha, 210))
+        g2 = QColor(accent)
+        g2.setAlpha(0)
+        grad.setColorAt(0.45, g1)
+        grad.setColorAt(1.0, g2)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grad)
+        p.drawEllipse(QRectF(cx - halo_r, cy - halo_r, halo_r * 2, halo_r * 2))
+
+        # 2. Outer reactive sound-ring ticks when running
+        if self._running:
+            ring_r = base_r + 5.5 + self._energy * 5.0
+            ring_col = QColor(accent)
+            ring_col.setAlpha(int(110 + 130 * self._energy))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(ring_col, 2.2))
+            p.drawEllipse(QRectF(cx - ring_r, cy - ring_r, ring_r * 2, ring_r * 2))
+
+        # 3. Circular portrait frame with smooth mascot bounce
+        draw_cy = cy - bounce * 0.45 + breath * 0.45
+        scale = 1.0 + self._energy * 0.035 + self._boop_vel * 0.06
+        r = base_r * scale
+        rect = QRectF(cx - r, draw_cy - r, r * 2, r * 2)
+
+        clip = QPainterPath()
+        clip.addEllipse(rect)
+        p.save()
+        p.setClipPath(clip)
+
+        pm = self._pixmaps.get(self._mode) or self._pixmaps.get("studio")
+        if pm is not None and not pm.isNull():
+            p.drawPixmap(rect.toRect(), pm)
+        else:
+            p.fillRect(rect, QColor("#161b22"))
+        p.restore()
+
+        # 4. Crisp neon border ring around avatar
+        border_col = QColor(accent if self._running else "#3b4452")
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(border_col, 2.6))
+        p.drawEllipse(rect)
+
+        p.end()
+
+
+class MascotStageWidget(QWidget):
+    """Complete mascot card: animated portrait, mode pill badge, and reactive speech bubble."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setFixedWidth(226)
+        self._mode = "studio"
+        self._boop_ticks = 0
+        self._boop_text = ""
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 10, 10, 10)
+        lay.setSpacing(6)
+        lay.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
+
+        self.badge = QLabel("STUDIO 48 kHz")
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setStyleSheet(
+            "background-color: #0a2e38; border: 1px solid #00d4ff; border-radius: 10px;"
+            "padding: 3px 10px; font-size: 10px; font-weight: 800; color: #00d4ff; letter-spacing: 0.9px;"
+        )
+
+        self.canvas = _MascotCanvas()
+        self.canvas.set_boop_callback(self._trigger_boop)
+
+        self.bubble = QLabel("😴 Em standby — aperte Iniciar!")
+        self.bubble.setWordWrap(True)
+        self.bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.bubble.setMinimumHeight(38)
+        self.bubble.setStyleSheet(
+            "background-color: #0d1117; border: 1px solid #262e3a; border-radius: 10px;"
+            "padding: 6px 8px; font-size: 11px; color: #c9d1d9;"
+        )
+
+        self.lbl_hint = QLabel("Clique no Peno para um boop 🦊")
+        self.lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_hint.setStyleSheet("color: #6e7681; font-size: 10px;")
+
+        lay.addWidget(self.badge, alignment=Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(self.canvas, alignment=Qt.AlignmentFlag.AlignHCenter)
+        lay.addWidget(self.bubble)
+        lay.addWidget(self.lbl_hint)
+
+    def _trigger_boop(self) -> None:
+        self._boop_text = random.choice(BOOP_QUIPS)
+        self._boop_ticks = 75  # ~2.5 seconds at 30 FPS
+
+    def current_accent_hex(self) -> str:
+        return MODE_THEMES.get(self._mode, MODE_THEMES["studio"])["accent"]
+
+    def update_live(
+        self,
+        mode: str,
+        rms_db: float,
+        running: bool,
+        status_text: str,
+    ) -> None:
+        mode = mode if mode in MODE_THEMES else "studio"
+        if mode != self._mode:
+            self._mode = mode
+            theme = MODE_THEMES[mode]
+            accent = theme["accent"]
+            self.badge.setText(theme["badge"])
+            self.badge.setStyleSheet(
+                f"background-color: #0d1117; border: 1px solid {accent}; border-radius: 10px;"
+                f"padding: 3px 10px; font-size: 10px; font-weight: 800; color: {accent}; letter-spacing: 0.9px;"
+            )
+
+        # Normalize dBFS (-56..0 dB) into 0.0..1.0 animation energy
+        energy = max(0.0, min(1.0, (rms_db + 54.0) / 48.0)) if running else 0.0
+        self.canvas.set_state(mode=self._mode, energy=energy, running=running)
+
+        if self._boop_ticks > 0:
+            self._boop_ticks -= 1
+            self.bubble.setText(self._boop_text)
+        else:
+            self.bubble.setText(status_text)

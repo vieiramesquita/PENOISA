@@ -3,6 +3,12 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-08
+
+### Added
+- **Official PENOISA Mascot ("Peno")** generated with Nano Banana in 4 pixel-aligned reactive poses (`mascot_studio.png`, `mascot_radio.png`, `mascot_cyborg.png`, `mascot_edm.png`) plus multi-resolution app/tray icon (`app_icon.png`, `app_icon.ico`).
+- **Playful Live-Reactive Studio UI (`MascotStageWidget`):** animated neon aura & bounce synced to voice/music RMS at 30 FPS, reactive status speech bubble (Studio, Radio, Cyborg Overclock, Club Bass Drop, AEC Echo Shield), clickable mascot "boop" easter egg, emoji soundboard presets, and mode-synced FFT spectrum colors.
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

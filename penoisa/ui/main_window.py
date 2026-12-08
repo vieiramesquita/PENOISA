@@ -65,8 +65,20 @@ from penoisa.config import (
     save_profile,
 )
 from penoisa.dsp.denoisers import DenoiserManager
+from penoisa.ui.mascot_widget import MascotStageWidget
 from penoisa.ui.meters import DualSpectrumWidget, LevelMeterBar
 from penoisa.ui.theme import DARK_STUDIO_QSS, create_app_icon
+
+PRESET_ICONS: dict[str, str] = {
+    "Studio Cristalino": "✨",
+    "Podcast / Broadcast": "🎙",
+    "Ultra-Leve (Eco)": "⚡",
+    "Rádio / Walkie-Talkie": "📻",
+    "Robô / Androide": "🤖",
+    "Ciborgue Grave": "👾",
+    "Megafone": "📢",
+    "Cru (Bypass)": "🔇",
+}
 
 
 class _LabeledSlider(QWidget):
@@ -131,8 +143,8 @@ class PenoisaMainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PENOISA — Personal Noise Filtering & Audio Improvement")
-        self.setMinimumSize(920, 720)
-        self.resize(980, 780)
+        self.setMinimumSize(1020, 760)
+        self.resize(1080, 820)
         self.setStyleSheet(DARK_STUDIO_QSS)
         self.setWindowIcon(create_app_icon(active=True))
 
@@ -298,29 +310,45 @@ class PenoisaMainWindow(QMainWindow):
         r_layout.setColumnStretch(3, 2)
         root.addWidget(routing_card)
 
-        # 3. Quick Presets Strip
+        # 3 & 4. Hero Studio Split: Live Reactive Mascot Stage (left) + Presets & Spectrum (right)
+        hero_row = QHBoxLayout()
+        hero_row.setSpacing(10)
+
+        mascot_card = QFrame()
+        mascot_card.setObjectName("Card")
+        mc_lay = QVBoxLayout(mascot_card)
+        mc_lay.setContentsMargins(2, 2, 2, 2)
+        self.mascot_stage = MascotStageWidget()
+        mc_lay.addWidget(self.mascot_stage)
+        hero_row.addWidget(mascot_card)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(10)
+
+        # Quick Presets Soundboard Strip
         preset_card = QFrame()
         preset_card.setObjectName("Card")
         p_outer = QVBoxLayout(preset_card)
         p_outer.setContentsMargins(12, 8, 12, 10)
         p_outer.setSpacing(6)
-        p_lbl = QLabel("Presets Instantâneos (Perfil do Microfone Atual)")
+        p_lbl = QLabel("Soundboard de Presets (Perfil do Microfone Atual)")
         p_lbl.setObjectName("SectionTitle")
         p_outer.addWidget(p_lbl)
 
         p_grid = QGridLayout()
         p_grid.setSpacing(6)
         for idx, name in enumerate(BUILTIN_PRESETS.keys()):
-            btn = QPushButton(name)
+            icon_prefix = PRESET_ICONS.get(name, "🎛")
+            btn = QPushButton(f"{icon_prefix} {name}")
             btn.setObjectName("PresetPad")
             btn.setProperty("active", "false")
             btn.clicked.connect(lambda checked=False, n=name: self._select_preset(n))
             self._preset_buttons[name] = btn
             p_grid.addWidget(btn, idx // 4, idx % 4)
         p_outer.addLayout(p_grid)
-        root.addWidget(preset_card)
+        right_col.addWidget(preset_card)
 
-        # 4. Real-Time Spectrum & Meters Card
+        # Real-Time Spectrum & Meters Card
         viz_card = QFrame()
         viz_card.setObjectName("Card")
         v_layout = QVBoxLayout(viz_card)
@@ -357,15 +385,18 @@ class PenoisaMainWindow(QMainWindow):
         meters_row.addWidget(self.meter_in, 1)
         meters_row.addWidget(self.meter_out, 1)
         v_layout.addLayout(meters_row)
-        root.addWidget(viz_card)
+        right_col.addWidget(viz_card, 1)
+
+        hero_row.addLayout(right_col, 1)
+        root.addLayout(hero_row)
 
         # 5. Detailed DSP Control Tabs
-        tabs = QTabWidget()
-        tabs.addTab(self._build_denoise_tab(), "Denoise SOTA & Calibração")
-        tabs.addTab(self._build_voice_chain_tab(), "Cadeia Vocal (Estúdio)")
-        tabs.addTab(self._build_voice_fx_tab(), "Voice FX (Rádio / Robô)")
-        tabs.addTab(self._build_output_tab(), "Saída & Música (Eletrônica)")
-        root.addWidget(tabs, 1)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_denoise_tab(), "🛡 Denoise & AEC")
+        self.tabs.addTab(self._build_voice_chain_tab(), "🎙 Cadeia Vocal")
+        self.tabs.addTab(self._build_voice_fx_tab(), "🤖 Voice FX (Rádio / Robô)")
+        self.tabs.addTab(self._build_output_tab(), "🔊 Saída & Música (Eletrônica)")
+        root.addWidget(self.tabs, 1)
 
         # Footer tip
         default_tip = (
@@ -1241,9 +1272,63 @@ class PenoisaMainWindow(QMainWindow):
         self._sync_ui_from_profile()
 
     # ------------------------------------------------------------------ Telemetry Loop
+    def _resolve_mascot_state(self) -> tuple[str, float, bool, str]:
+        """Compute active mascot pose, reactive RMS energy, running state, and playful status text."""
+        on_music_tab = self.tabs.currentIndex() == 3
+        if on_music_tab or (self.output_engine.is_running and not self.engine.is_running):
+            om = self.output_engine.metrics
+            running = self.output_engine.is_running
+            if running:
+                txt = (
+                    "🔊 Drop de Sub-Bass no talo!"
+                    if om.output_rms_db > -34.0
+                    else "🎧 Aguardando batida na saída..."
+                )
+            else:
+                txt = f"🔊 Pronto p/ {self.output_profile.preset_name}!"
+            return "edm", om.output_rms_db, running, txt
+
+        if not self.engine.is_running:
+            fx_mode = self.profile.voice_fx.mode
+            if fx_mode in ("radio", "megaphone", "telephone"):
+                return "radio", -96.0, False, "📻 Rádio armado — aperte Iniciar!"
+            if fx_mode in ("robot", "cyborg"):
+                return "cyborg", -96.0, False, "👾 Ciborgue em standby!"
+            return "studio", -96.0, False, "😴 Em standby — aperte Iniciar!"
+
+        m = self.engine.metrics
+        if self.engine.is_calibrating:
+            return "studio", m.input_rms_db, True, "🤫 Shhh... mapeando ruído da sala!"
+
+        if self.profile.bypass:
+            return "studio", m.input_rms_db, True, "⚠ A/B Bypass: áudio cru do mic"
+
+        fx_mode = self.profile.voice_fx.mode
+        if fx_mode in ("radio", "megaphone", "telephone"):
+            txt = "📻 Câmbio! Na escuta! Roger!" if m.output_rms_db > -40.0 else "📻 Frequência limpa, câmbio..."
+            return "radio", m.output_rms_db, True, txt
+        if fx_mode in ("robot", "cyborg"):
+            txt = (
+                f"👾 OVERCLOCK GRAVE ({self.profile.voice_fx.pitch_semitones:+.1f} st)!"
+                if fx_mode == "cyborg"
+                else "🤖 PROCESSAMENTO SINTÉTICO ATIVO"
+            )
+            return "cyborg", m.output_rms_db, True, txt
+
+        if self.profile.denoiser.aec_enabled and m.aec_far_active and m.aec_erle_db >= 2.0:
+            return "studio", m.output_rms_db, True, f"🛡 Eco do fone bloqueado (-{m.aec_erle_db:.0f} dB)!"
+        if m.output_rms_db > -38.0:
+            return "studio", m.output_rms_db, True, "🎙 Voz cristalina em 48 kHz!"
+        return "studio", m.output_rms_db, True, "✨ Ruído da sala evaporado!"
+
     def _update_telemetry(self) -> None:
         if self.engine.is_calibrating:
             self.cal_progress.setValue(int(self.engine.calibration_progress * 100))
+
+        # Always animate the mascot stage (reactive to voice/music or breathing idle)
+        m_mode, m_rms, m_running, m_txt = self._resolve_mascot_state()
+        self.mascot_stage.update_live(m_mode, m_rms, m_running, m_txt)
+        self.spectrum.set_accent_color(self.mascot_stage.current_accent_hex())
 
         if not self.engine.is_running:
             self.meter_in.set_levels(-96.0, -96.0)
