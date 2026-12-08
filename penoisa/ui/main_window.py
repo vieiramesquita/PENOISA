@@ -1,0 +1,1284 @@
+"""Main desktop application window and System Tray controller for PENOISA."""
+
+from __future__ import annotations
+
+from typing import Callable
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QCloseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QSlider,
+    QSystemTrayIcon,
+    QTabWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from penoisa.audio.devices import (
+    AudioDeviceInfo,
+    find_device_by_name,
+    list_input_devices,
+    list_monitor_devices,
+    list_output_devices,
+    pick_default_input,
+    pick_default_monitor_output,
+    pick_default_virtual_output,
+)
+from penoisa.audio.engine import PenoisaAudioEngine
+from penoisa.audio.integration import (
+    IntegrationReport,
+    diagnose_integration,
+    get_integration_guide_html,
+    open_system_sound_panel,
+)
+from penoisa.audio.linux_virtual import setup_linux_virtual_devices
+from penoisa.audio.output_engine import PenoisaOutputEngine
+from penoisa.platform_info import detect_platform
+from penoisa.config import (
+    BUILTIN_PRESETS,
+    OUTPUT_PRESETS,
+    AppState,
+    NoiseCalibration,
+    OutputProfile,
+    PeripheralProfile,
+    apply_output_preset,
+    apply_preset,
+    load_app_state,
+    load_output_profile,
+    load_profile,
+    save_app_state,
+    save_output_profile,
+    save_profile,
+)
+from penoisa.dsp.denoisers import DenoiserManager
+from penoisa.ui.meters import DualSpectrumWidget, LevelMeterBar
+from penoisa.ui.theme import DARK_STUDIO_QSS, create_app_icon
+
+
+class _LabeledSlider(QWidget):
+    """Compact labeled slider with live formatted value readout."""
+
+    def __init__(
+        self,
+        title: str,
+        minimum: float,
+        maximum: float,
+        step: float,
+        fmt: str,
+        on_change: Callable[[float], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._min = minimum
+        self._step = step
+        self._fmt = fmt
+        self._on_change = on_change
+        self._blocking = False
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 2, 0, 2)
+        layout.setSpacing(10)
+
+        self._title = QLabel(title)
+        self._title.setMinimumWidth(165)
+        self._slider = QSlider(Qt.Orientation.Horizontal)
+        steps = max(int(round((maximum - minimum) / step)), 1)
+        self._slider.setRange(0, steps)
+        self._value_lbl = QLabel("")
+        self._value_lbl.setMinimumWidth(68)
+        self._value_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._value_lbl.setStyleSheet('font-family: "Cascadia Code", Consolas, monospace; color: #00d4ff;')
+
+        self._slider.valueChanged.connect(self._handle_change)
+
+        layout.addWidget(self._title)
+        layout.addWidget(self._slider, 1)
+        layout.addWidget(self._value_lbl)
+
+    def _handle_change(self, raw_idx: int) -> None:
+        val = self._min + raw_idx * self._step
+        self._value_lbl.setText(self._fmt.format(val))
+        if not self._blocking:
+            self._on_change(val)
+
+    def set_value(self, value: float) -> None:
+        self._blocking = True
+        idx = int(round((value - self._min) / self._step))
+        idx = max(self._slider.minimum(), min(self._slider.maximum(), idx))
+        self._slider.setValue(idx)
+        actual = self._min + idx * self._step
+        self._value_lbl.setText(self._fmt.format(actual))
+        self._blocking = False
+
+
+class PenoisaMainWindow(QMainWindow):
+    calibration_finished = Signal(object)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("PENOISA — Personal Noise Filtering & Audio Improvement")
+        self.setMinimumSize(920, 720)
+        self.resize(980, 780)
+        self.setStyleSheet(DARK_STUDIO_QSS)
+        self.setWindowIcon(create_app_icon(active=True))
+
+        self.app_state: AppState = load_app_state()
+        self.input_devices: list[AudioDeviceInfo] = []
+        self.output_devices: list[AudioDeviceInfo] = []
+        self.monitor_devices: list[AudioDeviceInfo] = []
+
+        self.profile: PeripheralProfile = load_profile("default")
+        self.output_profile: OutputProfile = load_output_profile()
+        self.engine = PenoisaAudioEngine(
+            profile=self.profile,
+            sample_rate=self.app_state.sample_rate,
+            block_size=self.app_state.block_size,
+        )
+        self.output_engine = PenoisaOutputEngine(
+            profile=self.output_profile,
+            sample_rate=self.app_state.sample_rate,
+            block_size=self.app_state.block_size,
+        )
+        self._preset_buttons: dict[str, QPushButton] = {}
+        self._out_preset_buttons: dict[str, QPushButton] = {}
+        self._platform = detect_platform()
+        self._integration_report = IntegrationReport()
+        self._ui_syncing = False
+        self._quitting = False
+
+        self.calibration_finished.connect(self._on_calibration_done)
+
+        self._build_ui()
+        self._setup_tray()
+        self._refresh_devices(initial=True)
+
+        # 30 FPS telemetry timer
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._update_telemetry)
+        self._timer.start()
+
+    # ------------------------------------------------------------------ UI Construction
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(14, 14, 14, 12)
+        root.setSpacing(10)
+
+        # 1. Header bar
+        header = QHBoxLayout()
+        title_box = QVBoxLayout()
+        title_box.setSpacing(1)
+        lbl_title = QLabel("PENOISA")
+        lbl_title.setObjectName("TitleLabel")
+        lbl_sub = QLabel("Personal Noise Filtering & Audio Improvement  •  48 kHz Real-Time DSP")
+        lbl_sub.setObjectName("SubtitleLabel")
+        title_box.addWidget(lbl_title)
+        title_box.addWidget(lbl_sub)
+        header.addLayout(title_box)
+        header.addStretch(1)
+
+        self.btn_discord = QPushButton("🔗 Discord / OBS")
+        self.btn_discord.setToolTip("Diagnóstico de integração e guia de configuração para Discord, Meet e OBS")
+        self.btn_discord.clicked.connect(self._show_discord_guide)
+
+        self.btn_monitor = QPushButton("🎧 Ouvir Minha Voz")
+        self.btn_monitor.setObjectName("ToggleAccent")
+        self.btn_monitor.setCheckable(True)
+        self.btn_monitor.setToolTip("Envia o áudio processado para o seu fone/caixa para testar efeitos e clareza")
+        self.btn_monitor.toggled.connect(self._on_monitor_toggled)
+
+        self.btn_bypass = QPushButton("A/B Bypass")
+        self.btn_bypass.setObjectName("BypassButton")
+        self.btn_bypass.setCheckable(True)
+        self.btn_bypass.setToolTip("Compara instantaneamente o áudio cru do microfone vs processado")
+        self.btn_bypass.toggled.connect(self._on_bypass_toggled)
+
+        self.btn_power = QPushButton("▶ Iniciar Engine")
+        self.btn_power.setObjectName("PowerButton")
+        self.btn_power.setProperty("running", "false")
+        self.btn_power.clicked.connect(self._toggle_engine)
+
+        header.addWidget(self.btn_discord)
+        header.addWidget(self.btn_monitor)
+        header.addWidget(self.btn_bypass)
+        header.addWidget(self.btn_power)
+        root.addLayout(header)
+
+        # 1b. Integration diagnostic alert banner (auto-shown if CABLE Output is disabled or mismatched)
+        self.alert_banner = QFrame()
+        self.alert_banner.setStyleSheet(
+            "QFrame { background-color: #3b1d12; border: 1px solid #f59e0b; border-radius: 8px; }"
+        )
+        ab_lay = QHBoxLayout(self.alert_banner)
+        ab_lay.setContentsMargins(12, 7, 12, 7)
+        ab_lay.setSpacing(10)
+        self.lbl_alert = QLabel("")
+        self.lbl_alert.setWordWrap(True)
+        self.lbl_alert.setStyleSheet("color: #fde68a; font-size: 12px; border: none; background: transparent;")
+        self.btn_alert_action = QPushButton("Abrir Painel de Som")
+        self.btn_alert_action.clicked.connect(self._on_alert_action)
+        self._alert_action_id = ""
+        ab_lay.addWidget(self.lbl_alert, 1)
+        ab_lay.addWidget(self.btn_alert_action)
+        self.alert_banner.setVisible(False)
+        root.addWidget(self.alert_banner)
+
+        # 2. Peripheral Routing & Calibration Card
+        routing_card = QFrame()
+        routing_card.setObjectName("Card")
+        r_layout = QGridLayout(routing_card)
+        r_layout.setContentsMargins(12, 10, 12, 10)
+        r_layout.setHorizontalSpacing(12)
+        r_layout.setVerticalSpacing(8)
+
+        backend_tag = {
+            "wasapi": "WASAPI 48 kHz",
+            "pipewire": "PipeWire 48 kHz",
+            "pulseaudio": "PulseAudio 48 kHz",
+            "wslg-pulse": "WSL2 / WSLg PulseAudio 48 kHz",
+            "alsa": "ALSA 48 kHz",
+        }.get(self._platform.audio_backend, "48 kHz")
+        lbl_r = QLabel(f"Periféricos & Roteamento ({backend_tag})")
+        lbl_r.setObjectName("SectionTitle")
+        r_layout.addWidget(lbl_r, 0, 0, 1, 3)
+
+        self.btn_refresh = QPushButton("↻ Atualizar")
+        self.btn_refresh.setFixedWidth(100)
+        self.btn_refresh.clicked.connect(lambda: self._refresh_devices(initial=False))
+        r_layout.addWidget(self.btn_refresh, 0, 3, alignment=Qt.AlignmentFlag.AlignRight)
+
+        r_layout.addWidget(QLabel("Microfone (Entrada):"), 1, 0)
+        self.cmb_input = QComboBox()
+        self.cmb_input.currentIndexChanged.connect(self._on_input_changed)
+        r_layout.addWidget(self.cmb_input, 1, 1)
+
+        r_layout.addWidget(QLabel("Saída Virtual (Discord/OBS):"), 1, 2)
+        self.cmb_output = QComboBox()
+        self.cmb_output.currentIndexChanged.connect(self._on_output_changed)
+        r_layout.addWidget(self.cmb_output, 1, 3)
+
+        r_layout.addWidget(QLabel("Fone / Monitor Local:"), 2, 0)
+        self.cmb_monitor = QComboBox()
+        self.cmb_monitor.currentIndexChanged.connect(self._on_monitor_dev_changed)
+        r_layout.addWidget(self.cmb_monitor, 2, 1)
+
+        cal_row = QHBoxLayout()
+        cal_row.setSpacing(8)
+        self.btn_calibrate = QPushButton("🎙 Calibrar Ruído da Sala (3s)")
+        self.btn_calibrate.setToolTip("Fique em silêncio por 3 segundos para o PENOISA aprender o ruído específico deste microfone e ambiente")
+        self.btn_calibrate.clicked.connect(self._on_calibrate_clicked)
+        self.cal_progress = QProgressBar()
+        self.cal_progress.setRange(0, 100)
+        self.cal_progress.setValue(0)
+        self.cal_progress.setVisible(False)
+        self.lbl_cal_status = QLabel("Não calibrado")
+        self.lbl_cal_status.setObjectName("HintLabel")
+        cal_row.addWidget(self.btn_calibrate)
+        cal_row.addWidget(self.cal_progress, 1)
+        cal_row.addWidget(self.lbl_cal_status, 1)
+        r_layout.addLayout(cal_row, 2, 2, 1, 2)
+
+        r_layout.setColumnStretch(1, 2)
+        r_layout.setColumnStretch(3, 2)
+        root.addWidget(routing_card)
+
+        # 3. Quick Presets Strip
+        preset_card = QFrame()
+        preset_card.setObjectName("Card")
+        p_outer = QVBoxLayout(preset_card)
+        p_outer.setContentsMargins(12, 8, 12, 10)
+        p_outer.setSpacing(6)
+        p_lbl = QLabel("Presets Instantâneos (Perfil do Microfone Atual)")
+        p_lbl.setObjectName("SectionTitle")
+        p_outer.addWidget(p_lbl)
+
+        p_grid = QGridLayout()
+        p_grid.setSpacing(6)
+        for idx, name in enumerate(BUILTIN_PRESETS.keys()):
+            btn = QPushButton(name)
+            btn.setObjectName("PresetPad")
+            btn.setProperty("active", "false")
+            btn.clicked.connect(lambda checked=False, n=name: self._select_preset(n))
+            self._preset_buttons[name] = btn
+            p_grid.addWidget(btn, idx // 4, idx % 4)
+        p_outer.addLayout(p_grid)
+        root.addWidget(preset_card)
+
+        # 4. Real-Time Spectrum & Meters Card
+        viz_card = QFrame()
+        viz_card.setObjectName("Card")
+        v_layout = QVBoxLayout(viz_card)
+        v_layout.setContentsMargins(12, 10, 12, 10)
+        v_layout.setSpacing(6)
+
+        v_top = QHBoxLayout()
+        lbl_v = QLabel("Analisador em Tempo Real")
+        lbl_v.setObjectName("SectionTitle")
+        v_top.addWidget(lbl_v)
+        v_top.addStretch(1)
+
+        self.pill_latency = QLabel("Latência: -- ms")
+        self.pill_latency.setObjectName("MetricPill")
+        self.pill_dsp = QLabel("DSP: -- ms (--%)")
+        self.pill_dsp.setObjectName("MetricPill")
+        self.pill_nr = QLabel("Redução: 0.0 dB")
+        self.pill_nr.setObjectName("MetricPill")
+        self.pill_aec = QLabel("AEC: STANDBY")
+        self.pill_aec.setObjectName("MetricPill")
+        self.pill_gate = QLabel("Gate: OPEN")
+        self.pill_gate.setObjectName("MetricPill")
+        for pill in (self.pill_latency, self.pill_dsp, self.pill_nr, self.pill_aec, self.pill_gate):
+            v_top.addWidget(pill)
+        v_layout.addLayout(v_top)
+
+        self.spectrum = DualSpectrumWidget()
+        v_layout.addWidget(self.spectrum)
+
+        meters_row = QHBoxLayout()
+        meters_row.setSpacing(14)
+        self.meter_in = LevelMeterBar("MIC")
+        self.meter_out = LevelMeterBar("OUT")
+        meters_row.addWidget(self.meter_in, 1)
+        meters_row.addWidget(self.meter_out, 1)
+        v_layout.addLayout(meters_row)
+        root.addWidget(viz_card)
+
+        # 5. Detailed DSP Control Tabs
+        tabs = QTabWidget()
+        tabs.addTab(self._build_denoise_tab(), "Denoise SOTA & Calibração")
+        tabs.addTab(self._build_voice_chain_tab(), "Cadeia Vocal (Estúdio)")
+        tabs.addTab(self._build_voice_fx_tab(), "Voice FX (Rádio / Robô)")
+        tabs.addTab(self._build_output_tab(), "Saída & Música (Eletrônica)")
+        root.addWidget(tabs, 1)
+
+        # Footer tip
+        default_tip = (
+            "Dica: no Discord, Meet ou OBS, selecione 'PENOISA_Virtual_Mic' como seu microfone."
+            if self._platform.os_name == "linux"
+            else "Dica: no Discord, Meet ou OBS, selecione 'CABLE Output (VB-Audio Virtual Cable)' como seu microfone."
+        )
+        self.lbl_footer = QLabel(default_tip)
+        self.lbl_footer.setObjectName("HintLabel")
+        root.addWidget(self.lbl_footer)
+
+    def _build_denoise_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        row_be = QHBoxLayout()
+        row_be.addWidget(QLabel("Motor de Supressão de Ruído:"))
+        self.cmb_denoiser = QComboBox()
+        backend_labels = {
+            "deepfilternet3": "DeepFilterNet 3 (48 kHz SOTA • CPU ONNX ~0.8 ms)",
+            "rnnoise": "RNNoise (48 kHz Ultra-Leve + VAD Neural)",
+            "spectral_gate": "Spectral Gate Adaptativo (Zero-ML)",
+            "off": "Desligado (Somente Filtros DSP)",
+        }
+        for key in DenoiserManager.available_backends():
+            self.cmb_denoiser.addItem(backend_labels.get(key, key), key)
+        self.cmb_denoiser.currentIndexChanged.connect(self._on_denoiser_backend_changed)
+        row_be.addWidget(self.cmb_denoiser, 1)
+        lay.addLayout(row_be)
+
+        self.sld_dn_strength = _LabeledSlider(
+            "Força do Denoiser (Mix)", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "strength", v)),
+        )
+        self.sld_dn_atten = _LabeledSlider(
+            "Atenuação Máx (DFNet3)", 6.0, 100.0, 2.0, "{:.0f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "atten_lim_db", v)),
+        )
+        self.sld_input_gain = _LabeledSlider(
+            "Ganho de Entrada (Trim)", -18.0, 24.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p, "input_gain_db", v)),
+        )
+        self.sld_mon_gain = _LabeledSlider(
+            "Volume do Monitor Local", -30.0, 6.0, 1.0, "{:+.0f} dB",
+            self._on_monitor_gain_changed,
+        )
+        self.sld_aec_strength = _LabeledSlider(
+            "Força Anti-Vazamento (AEC)", 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "aec_strength", v)),
+        )
+        lay.addWidget(self.sld_dn_strength)
+        lay.addWidget(self.sld_dn_atten)
+        lay.addWidget(self.sld_aec_strength)
+        lay.addWidget(self.sld_input_gain)
+        lay.addWidget(self.sld_mon_gain)
+
+        checks = QHBoxLayout()
+        self.chk_aec = QCheckBox("🛡 Cancelar Eco / Vazamento do Fone (AEC Loopback)")
+        self.chk_aec.setToolTip(
+            "Captura a referência dos alto-falantes/fone via WASAPI Loopback para impedir que outras pessoas se ouçam no seu microfone"
+        )
+        self.chk_aec.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "aec_enabled", v))
+        )
+        self.chk_notches = QCheckBox("Notch Filters calibrados (60 Hz / Ventoinha)")
+        self.chk_notches.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "use_calibration_notches", v))
+        )
+        self.chk_preclean = QCheckBox("Pré-limpeza espectral da sala")
+        self.chk_preclean.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.denoiser, "use_spectral_preclean", v))
+        )
+        checks.addWidget(self.chk_aec)
+        checks.addWidget(self.chk_notches)
+        checks.addWidget(self.chk_preclean)
+        lay.addLayout(checks)
+        lay.addStretch(1)
+        return w
+
+    def _build_voice_chain_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(6)
+
+        toggles = QHBoxLayout()
+        self.chk_vc_enabled = QCheckBox("Ativar Cadeia Vocal")
+        self.chk_vc_enabled.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "enabled", v))
+        )
+        self.chk_gate = QCheckBox("Noise Gate Suave")
+        self.chk_gate.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "gate_enabled", v))
+        )
+        self.chk_comp = QCheckBox("Compressor Broadcast")
+        self.chk_comp.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "compressor_enabled", v))
+        )
+        toggles.addWidget(self.chk_vc_enabled)
+        toggles.addWidget(self.chk_gate)
+        toggles.addWidget(self.chk_comp)
+        toggles.addStretch(1)
+        lay.addLayout(toggles)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        self.sld_hpf = _LabeledSlider(
+            "High-Pass (Corte Graves)", 20.0, 220.0, 5.0, "{:.0f} Hz",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "hpf_hz", v)),
+        )
+        self.sld_low = _LabeledSlider(
+            "EQ Graves (180 Hz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "low_gain_db", v)),
+        )
+        self.sld_mid = _LabeledSlider(
+            "EQ Presença (2.6 kHz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "mid_gain_db", v)),
+        )
+        self.sld_high = _LabeledSlider(
+            "EQ Brilho (8 kHz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "high_gain_db", v)),
+        )
+        self.sld_deess = _LabeledSlider(
+            "De-Esser (Sibilância)", 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "deesser_amount", v)),
+        )
+        self.sld_gate_th = _LabeledSlider(
+            "Gate Threshold", -75.0, -15.0, 1.0, "{:.0f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "gate_threshold_db", v)),
+        )
+        self.sld_comp_th = _LabeledSlider(
+            "Compressor Threshold", -45.0, -3.0, 1.0, "{:.0f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "comp_threshold_db", v)),
+        )
+        self.sld_comp_ratio = _LabeledSlider(
+            "Compressor Ratio", 1.0, 10.0, 0.2, "{:.1f}:1",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "comp_ratio", v)),
+        )
+        self.sld_makeup = _LabeledSlider(
+            "Makeup Gain (Volume)", -12.0, 18.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "makeup_gain_db", v)),
+        )
+        self.sld_limiter = _LabeledSlider(
+            "Limiter Ceiling", -6.0, -0.1, 0.1, "{:.1f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "limiter_ceiling_db", v)),
+        )
+
+        left_sliders = (self.sld_hpf, self.sld_low, self.sld_mid, self.sld_high, self.sld_deess)
+        right_sliders = (self.sld_gate_th, self.sld_comp_th, self.sld_comp_ratio, self.sld_makeup, self.sld_limiter)
+        for i, s in enumerate(left_sliders):
+            grid.addWidget(s, i, 0)
+        for i, s in enumerate(right_sliders):
+            grid.addWidget(s, i, 1)
+        lay.addLayout(grid)
+        lay.addStretch(1)
+        return w
+
+    def _build_voice_fx_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
+
+        row_mode = QHBoxLayout()
+        row_mode.addWidget(QLabel("Modo de Modulação de Voz:"))
+        self.cmb_fx_mode = QComboBox()
+        fx_modes = [
+            ("clean", "Limpo (Natural / Transparente)"),
+            ("studio", "Studio Broadcast (Exciter Harmônico Quente)"),
+            ("radio", "Rádio / Walkie-Talkie / Piloto"),
+            ("robot", "Robô / Androide (Ring Mod + Comb Metálico)"),
+            ("cyborg", "Ciborgue Grave (Ring Mod + Drive + Pitch)"),
+            ("megaphone", "Megafone (Drive Nasal)"),
+            ("telephone", "Telefone Clássico (8-bit mu-law)"),
+        ]
+        for key, label in fx_modes:
+            self.cmb_fx_mode.addItem(label, key)
+        self.cmb_fx_mode.currentIndexChanged.connect(self._on_fx_mode_changed)
+        row_mode.addWidget(self.cmb_fx_mode, 1)
+        lay.addLayout(row_mode)
+
+        self.sld_fx_mix = _LabeledSlider(
+            "Mix do Efeito (Wet/Dry)", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "mix", v)),
+        )
+        self.sld_pitch = _LabeledSlider(
+            "Pitch Shift (Semitons)", -12.0, 12.0, 0.5, "{:+.1f} st",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "pitch_semitones", v)),
+        )
+        self.sld_radio_drive = _LabeledSlider(
+            "Rádio / Megafone Drive", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "radio_drive", v)),
+        )
+        self.sld_radio_static = _LabeledSlider(
+            "Rádio Estática / Chiado", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "radio_static", v)),
+        )
+        self.sld_robot_freq = _LabeledSlider(
+            "Robô Ring-Mod Freq", 25.0, 200.0, 1.0, "{:.0f} Hz",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "robot_freq_hz", v)),
+        )
+        self.sld_robot_metal = _LabeledSlider(
+            "Robô Ressonância Metálica", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "robot_metallic", v)),
+        )
+        for s in (
+            self.sld_fx_mix,
+            self.sld_pitch,
+            self.sld_radio_drive,
+            self.sld_radio_static,
+            self.sld_robot_freq,
+            self.sld_robot_metal,
+        ):
+            lay.addWidget(s)
+
+        self.chk_roger = QCheckBox("Ativar Roger Beep automático ao terminar de falar (Modo Rádio)")
+        self.chk_roger.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_fx, "radio_roger_beep", v))
+        )
+        lay.addWidget(self.chk_roger)
+        lay.addStretch(1)
+        return w
+
+    def _build_output_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(8)
+
+        # Routing + Power bar for Stereo Output Engine
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        top_row.addWidget(QLabel("Captura Virtual:"))
+        self.cmb_sys_cap = QComboBox()
+        self.cmb_sys_cap.currentIndexChanged.connect(self._on_sys_devices_changed)
+        top_row.addWidget(self.cmb_sys_cap, 1)
+
+        top_row.addWidget(QLabel("Fone / Caixa:"))
+        self.cmb_sys_play = QComboBox()
+        self.cmb_sys_play.currentIndexChanged.connect(self._on_sys_devices_changed)
+        top_row.addWidget(self.cmb_sys_play, 1)
+
+        self.btn_out_power = QPushButton("▶ Iniciar Saída")
+        self.btn_out_power.setObjectName("PowerButton")
+        self.btn_out_power.setProperty("running", "false")
+        self.btn_out_power.clicked.connect(self._toggle_output_engine)
+        top_row.addWidget(self.btn_out_power)
+        lay.addLayout(top_row)
+
+        # Output presets strip
+        p_row = QHBoxLayout()
+        p_row.setSpacing(6)
+        for name in OUTPUT_PRESETS.keys():
+            btn = QPushButton(name)
+            btn.setObjectName("PresetPad")
+            btn.setProperty("active", "false")
+            btn.clicked.connect(lambda checked=False, n=name: self._select_output_preset(n))
+            self._out_preset_buttons[name] = btn
+            p_row.addWidget(btn)
+        lay.addLayout(p_row)
+
+        # Sliders grid
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        self.sld_out_sub = _LabeledSlider(
+            "Sub-Bass (60 Hz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "sub_db", v)),
+        )
+        self.sld_out_kick = _LabeledSlider(
+            "Kick / Punch (115 Hz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "kick_db", v)),
+        )
+        self.sld_out_mid = _LabeledSlider(
+            "Médios (1 kHz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "mid_db", v)),
+        )
+        self.sld_out_pres = _LabeledSlider(
+            "Presença (4 kHz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "presence_db", v)),
+        )
+        self.sld_out_air = _LabeledSlider(
+            "Ar / Brilho (11 kHz)", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "air_db", v)),
+        )
+        self.sld_out_psy = _LabeledSlider(
+            "Sub-Bass Psicoacústico", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "psycho_bass", v)),
+        )
+        self.sld_out_width = _LabeledSlider(
+            "Palco Estéreo (M/S)", 0.5, 1.8, 0.02, "{:.2f}x",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "stereo_width", v)),
+        )
+        self.sld_out_comp = _LabeledSlider(
+            "Bus Punch Compressor", 0.0, 1.0, 0.02, "{:.0%}",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "punch_comp", v)),
+        )
+        self.sld_out_gain = _LabeledSlider(
+            "Ganho de Saída", -12.0, 12.0, 0.5, "{:+.1f} dB",
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "output_gain_db", v)),
+        )
+        self.chk_bass_mono = QCheckBox("Bass Mono (<130 Hz no centro p/ impacto máximo)")
+        self.chk_bass_mono.toggled.connect(
+            lambda v: self._mutate_output_profile(lambda p: setattr(p, "bass_mono", v))
+        )
+
+        left_s = (self.sld_out_sub, self.sld_out_kick, self.sld_out_mid, self.sld_out_pres, self.sld_out_air)
+        right_s = (self.sld_out_psy, self.sld_out_width, self.sld_out_comp, self.sld_out_gain)
+        for i, s in enumerate(left_s):
+            grid.addWidget(s, i, 0)
+        for i, s in enumerate(right_s):
+            grid.addWidget(s, i, 1)
+        grid.addWidget(self.chk_bass_mono, 4, 1)
+        lay.addLayout(grid)
+
+        hint = QLabel(
+            "Dica: para rodar Microfone (Discord) + Música Eletrônica ao mesmo tempo, use um 2º cabo virtual "
+            "(ex.: VB-Cable A+B) na Captura Virtual acima e defina-o como saída padrão do Windows/Spotify."
+        )
+        hint.setObjectName("HintLabel")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        lay.addStretch(1)
+        return w
+
+    # ------------------------------------------------------------------ System Tray
+    def _setup_tray(self) -> None:
+        self.tray = QSystemTrayIcon(create_app_icon(active=False), self)
+        menu = QMenu()
+
+        act_show = QAction("Abrir PENOISA", self)
+        act_show.triggered.connect(self._restore_from_tray)
+        menu.addAction(act_show)
+
+        self.act_tray_bypass = QAction("A/B Bypass", self)
+        self.act_tray_bypass.setCheckable(True)
+        self.act_tray_bypass.triggered.connect(lambda checked: self.btn_bypass.setChecked(checked))
+        menu.addAction(self.act_tray_bypass)
+
+        presets_menu = menu.addMenu("Presets Rápidos")
+        for pname in BUILTIN_PRESETS.keys():
+            pa = QAction(pname, self)
+            pa.triggered.connect(lambda checked=False, n=pname: self._select_preset(n))
+            presets_menu.addAction(pa)
+
+        menu.addSeparator()
+        act_quit = QAction("Sair do PENOISA", self)
+        act_quit.triggered.connect(self._quit_app)
+        menu.addAction(act_quit)
+
+        self.tray.setContextMenu(menu)
+        self.tray.setToolTip("PENOISA — Audio Engine")
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self._restore_from_tray()
+
+    def _restore_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_app(self) -> None:
+        self._quitting = True
+        self.engine.stop()
+        self.output_engine.stop()
+        save_profile(self.profile)
+        save_output_profile(self.output_profile)
+        save_app_state(self.app_state)
+        self.tray.hide()
+        QApplication.quit()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self._quitting or not QSystemTrayIcon.isSystemTrayAvailable():
+            self.engine.stop()
+            self.output_engine.stop()
+            save_profile(self.profile)
+            save_output_profile(self.output_profile)
+            save_app_state(self.app_state)
+            event.accept()
+            return
+        event.ignore()
+        self.hide()
+        self.tray.showMessage(
+            "PENOISA em segundo plano",
+            "O processamento de áudio continua ativo na bandeja do sistema.",
+            QSystemTrayIcon.MessageIcon.Information,
+            2500,
+        )
+
+    # ------------------------------------------------------------------ Devices & Profiles
+    def _refresh_devices(self, initial: bool = False) -> None:
+        was_running = self.engine.is_running
+        if was_running:
+            self.engine.stop()
+
+        self._ui_syncing = True
+        self.input_devices = list_input_devices(wasapi_only=True)
+        self.output_devices = list_output_devices(wasapi_only=True)
+        self.monitor_devices = list_monitor_devices(wasapi_only=True)
+
+        self.cmb_input.clear()
+        for d in self.input_devices:
+            tag = " [Virtual]" if d.is_virtual else ""
+            self.cmb_input.addItem(f"{d.name}{tag} ({d.max_input_channels}ch)", d.name)
+
+        self.cmb_output.clear()
+        for d in self.output_devices:
+            tag = " [Virtual ★]" if "cable input" in d.name.lower() else (" [Virtual]" if d.is_virtual else "")
+            self.cmb_output.addItem(f"{d.name}{tag}", d.name)
+
+        self.cmb_monitor.clear()
+        for d in self.monitor_devices:
+            self.cmb_monitor.addItem(d.name, d.name)
+
+        # Populate Output (Music/System) tab dropdowns
+        self.cmb_sys_cap.clear()
+        virtual_caps = [d for d in self.input_devices if d.is_virtual]
+        for d in virtual_caps or self.input_devices:
+            self.cmb_sys_cap.addItem(f"{d.name} ({d.max_input_channels}ch)", d.name)
+
+        self.cmb_sys_play.clear()
+        for d in self.monitor_devices:
+            self.cmb_sys_play.addItem(d.name, d.name)
+
+        # Pick persisted or smart defaults (Fifine + VB-Cable + Realtek Speakers)
+        in_dev = find_device_by_name(self.input_devices, self.app_state.input_device) or pick_default_input(self.input_devices)
+        out_dev = find_device_by_name(self.output_devices, self.app_state.output_device) or pick_default_virtual_output(self.output_devices)
+        mon_dev = find_device_by_name(self.monitor_devices, self.app_state.monitor_device) or pick_default_monitor_output(self.monitor_devices)
+
+        if in_dev:
+            idx = self.cmb_input.findData(in_dev.name)
+            if idx >= 0:
+                self.cmb_input.setCurrentIndex(idx)
+            self.app_state.input_device = in_dev.name
+            self.profile = load_profile(in_dev.name)
+        if out_dev:
+            idx = self.cmb_output.findData(out_dev.name)
+            if idx >= 0:
+                self.cmb_output.setCurrentIndex(idx)
+            self.app_state.output_device = out_dev.name
+        if mon_dev:
+            idx = self.cmb_monitor.findData(mon_dev.name)
+            if idx >= 0:
+                self.cmb_monitor.setCurrentIndex(idx)
+            self.app_state.monitor_device = mon_dev.name
+            idx_play = self.cmb_sys_play.findData(self.app_state.sys_playback_device or mon_dev.name)
+            if idx_play >= 0:
+                self.cmb_sys_play.setCurrentIndex(idx_play)
+        if self.app_state.sys_capture_device:
+            idx_cap = self.cmb_sys_cap.findData(self.app_state.sys_capture_device)
+            if idx_cap >= 0:
+                self.cmb_sys_cap.setCurrentIndex(idx_cap)
+
+        self._ui_syncing = False
+        self.engine.update_profile(self.profile)
+        self.engine.set_monitor(self.app_state.monitor_enabled, self.app_state.monitor_gain_db)
+        self._sync_ui_from_profile()
+        self._sync_output_ui()
+        self._run_integration_check()
+        save_app_state(self.app_state)
+
+        if was_running:
+            self._start_engine()
+
+    def _sync_ui_from_profile(self) -> None:
+        self._ui_syncing = True
+        p = self.profile
+
+        self.btn_bypass.setChecked(p.bypass)
+        self.act_tray_bypass.setChecked(p.bypass)
+        self.btn_monitor.setChecked(self.app_state.monitor_enabled)
+
+        # Highlight active preset button
+        for name, btn in self._preset_buttons.items():
+            btn.setProperty("active", "true" if name == p.preset_name else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+
+        # Denoiser tab
+        idx = self.cmb_denoiser.findData(p.denoiser.backend)
+        if idx >= 0:
+            self.cmb_denoiser.setCurrentIndex(idx)
+        self.sld_dn_strength.set_value(p.denoiser.strength)
+        self.sld_dn_atten.set_value(p.denoiser.atten_lim_db)
+        self.sld_aec_strength.set_value(p.denoiser.aec_strength)
+        self.sld_input_gain.set_value(p.input_gain_db)
+        self.sld_mon_gain.set_value(self.app_state.monitor_gain_db)
+        self.chk_aec.setChecked(p.denoiser.aec_enabled)
+        self.chk_notches.setChecked(p.denoiser.use_calibration_notches)
+        self.chk_preclean.setChecked(p.denoiser.use_spectral_preclean)
+
+        # Voice Chain tab
+        vc = p.voice_chain
+        self.chk_vc_enabled.setChecked(vc.enabled)
+        self.chk_gate.setChecked(vc.gate_enabled)
+        self.chk_comp.setChecked(vc.compressor_enabled)
+        self.sld_hpf.set_value(vc.hpf_hz)
+        self.sld_low.set_value(vc.low_gain_db)
+        self.sld_mid.set_value(vc.mid_gain_db)
+        self.sld_high.set_value(vc.high_gain_db)
+        self.sld_deess.set_value(vc.deesser_amount)
+        self.sld_gate_th.set_value(vc.gate_threshold_db)
+        self.sld_comp_th.set_value(vc.comp_threshold_db)
+        self.sld_comp_ratio.set_value(vc.comp_ratio)
+        self.sld_makeup.set_value(vc.makeup_gain_db)
+        self.sld_limiter.set_value(vc.limiter_ceiling_db)
+
+        # Voice FX tab
+        fx = p.voice_fx
+        idx = self.cmb_fx_mode.findData(fx.mode)
+        if idx >= 0:
+            self.cmb_fx_mode.setCurrentIndex(idx)
+        self.sld_fx_mix.set_value(fx.mix)
+        self.sld_pitch.set_value(fx.pitch_semitones)
+        self.sld_radio_drive.set_value(fx.radio_drive)
+        self.sld_radio_static.set_value(fx.radio_static)
+        self.sld_robot_freq.set_value(fx.robot_freq_hz)
+        self.sld_robot_metal.set_value(fx.robot_metallic)
+        self.chk_roger.setChecked(fx.radio_roger_beep)
+
+        # Calibration status badge
+        cal = p.calibration
+        if cal.calibrated:
+            notches_str = (
+                ", ".join(f"{f:.0f} Hz" for f in cal.notch_freqs_hz)
+                if cal.notch_freqs_hz
+                else "nenhum pico tonal"
+            )
+            self.lbl_cal_status.setText(f"✓ Piso {cal.noise_floor_db:.1f} dB | Notches: {notches_str}")
+            self.lbl_cal_status.setStyleSheet("color: #56d364; font-size: 11px;")
+        else:
+            self.lbl_cal_status.setText("Não calibrado para este microfone")
+            self.lbl_cal_status.setStyleSheet("color: #8b949e; font-size: 11px;")
+
+        self._ui_syncing = False
+
+    def _mutate_profile(self, fn: Callable[[PeripheralProfile], None]) -> None:
+        if self._ui_syncing:
+            return
+        fn(self.profile)
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+
+    # ------------------------------------------------------------------ Integration & Output Engine
+    def _run_integration_check(self) -> None:
+        self._integration_report = diagnose_integration(
+            input_devices=self.input_devices,
+            output_devices=self.output_devices,
+        )
+        critical = [i for i in self._integration_report.issues if i.severity in ("error", "warning")]
+        if critical:
+            top = critical[0]
+            self.lbl_alert.setText(f"⚠ {top.title} — {top.detail}")
+            self._alert_action_id = top.action_id
+            self.btn_alert_action.setText(top.action_label or "Ver Guia")
+            self.btn_alert_action.setVisible(True)
+            self.alert_banner.setVisible(True)
+        else:
+            self.alert_banner.setVisible(False)
+            if self._integration_report.mic_routing_ready:
+                if self._platform.os_name == "linux":
+                    self.lbl_footer.setText(
+                        "✓ PipeWire/PulseAudio pronto — selecione 'PENOISA_Virtual_Mic' no Discord/OBS/Meet."
+                    )
+                else:
+                    self.lbl_footer.setText(
+                        "✓ VB-Cable ativo em 48 kHz — selecione 'CABLE Output (VB-Audio Virtual Cable)' no Discord/OBS/Meet."
+                    )
+
+    def _on_alert_action(self) -> None:
+        if self._alert_action_id == "open_recording":
+            open_system_sound_panel("recording")
+        elif self._alert_action_id == "open_playback":
+            open_system_sound_panel("playback")
+        elif self._alert_action_id == "setup_linux_virtual":
+            self._create_linux_virtual_devices()
+        else:
+            self._show_discord_guide()
+
+    def _create_linux_virtual_devices(self) -> None:
+        res = setup_linux_virtual_devices(sample_rate=self.app_state.sample_rate)
+        if res.error:
+            QMessageBox.warning(self, "PENOISA Linux", f"Não foi possível criar dispositivos virtuais:\n{res.error}")
+        else:
+            QMessageBox.information(
+                self,
+                "PENOISA Linux",
+                "Dispositivos virtuais criados no PipeWire/PulseAudio:\n"
+                "• PENOISA_Virtual_Mic (selecione no Discord/OBS/Meet)\n"
+                "• PENOISA_Music_Enhancer (saída para Música Eletrônica)",
+            )
+        self._refresh_devices(initial=False)
+
+    def _show_discord_guide(self) -> None:
+        self._run_integration_check()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("PENOISA — Integração com Discord, Meet e OBS")
+        dlg.resize(670, 540)
+        dlg.setStyleSheet(DARK_STUDIO_QSS)
+        lay = QVBoxLayout(dlg)
+
+        status_lines = []
+        if self._integration_report.mic_routing_ready:
+            status_lines.append("<span style='color:#56d364;'><b>✓ Roteamento de microfone pronto!</b></span>")
+        else:
+            status_lines.append("<span style='color:#f59e0b;'><b>⚠ Ação pendente no sistema:</b></span>")
+        for issue in self._integration_report.issues:
+            color = "#f85149" if issue.severity == "error" else ("#fbbf24" if issue.severity == "warning" else "#79c0ff")
+            status_lines.append(f"<span style='color:{color};'>• <b>{issue.title}</b>: {issue.detail}</span>")
+
+        browser = QTextBrowser()
+        browser.setOpenExternalLinks(True)
+        browser.setHtml(
+            f"<div style='padding:6px;'>{'<br>'.join(status_lines)}<hr>{get_integration_guide_html()}</div>"
+        )
+        lay.addWidget(browser, 1)
+
+        btns = QHBoxLayout()
+        if self._platform.os_name == "linux":
+            b_virt = QPushButton("⚡ Criar Dispositivos Virtuais")
+            b_virt.clicked.connect(lambda: (self._create_linux_virtual_devices(), dlg.accept(), self._show_discord_guide()))
+            b_mix = QPushButton("Abrir Mixer (pavucontrol)")
+            b_mix.clicked.connect(lambda: open_system_sound_panel("recording"))
+            btns.addWidget(b_virt)
+            btns.addWidget(b_mix)
+        else:
+            b_rec = QPushButton("Abrir Aba Gravação (mmsys.cpl)")
+            b_rec.clicked.connect(lambda: open_system_sound_panel("recording"))
+            b_play = QPushButton("Abrir Aba Reprodução (mmsys.cpl)")
+            b_play.clicked.connect(lambda: open_system_sound_panel("playback"))
+            btns.addWidget(b_rec)
+            btns.addWidget(b_play)
+
+        b_recheck = QPushButton("↻ Re-verificar")
+        b_recheck.clicked.connect(lambda: (self._refresh_devices(initial=False), dlg.accept(), self._show_discord_guide()))
+        b_close = QPushButton("Fechar")
+        b_close.clicked.connect(dlg.accept)
+        btns.addWidget(b_recheck)
+        btns.addStretch(1)
+        btns.addWidget(b_close)
+        lay.addLayout(btns)
+        dlg.exec()
+
+    def _sync_output_ui(self) -> None:
+        self._ui_syncing = True
+        op = self.output_profile
+        for name, btn in self._out_preset_buttons.items():
+            btn.setProperty("active", "true" if name == op.preset_name else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+        self.sld_out_sub.set_value(op.sub_db)
+        self.sld_out_kick.set_value(op.kick_db)
+        self.sld_out_mid.set_value(op.mid_db)
+        self.sld_out_pres.set_value(op.presence_db)
+        self.sld_out_air.set_value(op.air_db)
+        self.sld_out_psy.set_value(op.psycho_bass)
+        self.sld_out_width.set_value(op.stereo_width)
+        self.sld_out_comp.set_value(op.punch_comp)
+        self.sld_out_gain.set_value(op.output_gain_db)
+        self.chk_bass_mono.setChecked(op.bass_mono)
+        self._ui_syncing = False
+
+    def _mutate_output_profile(self, fn: Callable[[OutputProfile], None]) -> None:
+        if self._ui_syncing:
+            return
+        fn(self.output_profile)
+        self.output_profile.bypass = False
+        self.output_engine.update_profile(self.output_profile)
+        save_output_profile(self.output_profile)
+
+    def _select_output_preset(self, preset_name: str) -> None:
+        apply_output_preset(self.output_profile, preset_name)
+        self.output_engine.update_profile(self.output_profile)
+        save_output_profile(self.output_profile)
+        self._sync_output_ui()
+
+    def _on_sys_devices_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        self.app_state.sys_capture_device = self.cmb_sys_cap.currentData() or ""
+        self.app_state.sys_playback_device = self.cmb_sys_play.currentData() or ""
+        save_app_state(self.app_state)
+        if self.output_engine.is_running:
+            self._start_output_engine()
+
+    def _toggle_output_engine(self) -> None:
+        if self.output_engine.is_running:
+            self.output_engine.stop()
+            self._update_out_power_button(False)
+        else:
+            self._start_output_engine()
+
+    def _start_output_engine(self) -> None:
+        cap = find_device_by_name(self.input_devices, self.cmb_sys_cap.currentData() or "")
+        play = find_device_by_name(self.monitor_devices, self.cmb_sys_play.currentData() or "")
+        if cap is None or play is None:
+            QMessageBox.warning(self, "PENOISA Saída", "Selecione uma captura virtual e uma saída física válidas.")
+            return
+        # Guard against audio feedback loop when Mic engine is already feeding the same VB-Cable
+        mic_out = (self.cmb_output.currentData() or "").lower()
+        if self.engine.is_running and "vb-audio" in mic_out and "vb-audio" in cap.name.lower() and "cable" in cap.name.lower():
+            QMessageBox.warning(
+                self,
+                "Conflito de Cabo Virtual (Anti-Loop)",
+                "O VB-Audio Virtual Cable já está em uso pelo Pipeline de Microfone.\n\n"
+                "Usar o mesmo cabo na Saída de Música criaria loop de áudio.\n"
+                "Opções:\n"
+                "1) Pare o Pipeline de Microfone se quiser testar música agora; ou\n"
+                "2) Instale um 2º cabo virtual (VB-Cable A+B ou Hi-Fi Cable) para rodar Microfone + Música simultaneamente.",
+            )
+            return
+        try:
+            self.output_engine.start(capture_dev=cap, playback_dev=play)
+            self._update_out_power_button(True)
+        except Exception as exc:
+            self._update_out_power_button(False)
+            QMessageBox.critical(self, "Erro na Saída Estéreo", f"Não foi possível iniciar o stream de saída:\n{exc}")
+
+    def _update_out_power_button(self, running: bool) -> None:
+        self.btn_out_power.setText("■ Parar Saída" if running else "▶ Iniciar Saída")
+        self.btn_out_power.setProperty("running", "true" if running else "false")
+        self.btn_out_power.style().unpolish(self.btn_out_power)
+        self.btn_out_power.style().polish(self.btn_out_power)
+
+    # ------------------------------------------------------------------ Event Handlers
+    def _on_input_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        name = self.cmb_input.currentData()
+        if not name:
+            return
+        save_profile(self.profile)
+        self.app_state.input_device = name
+        self.profile = load_profile(name)
+        self.engine.update_profile(self.profile)
+        self._sync_ui_from_profile()
+        save_app_state(self.app_state)
+        if self.engine.is_running:
+            self._start_engine()
+
+    def _on_output_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        name = self.cmb_output.currentData()
+        if not name:
+            return
+        self.app_state.output_device = name
+        save_app_state(self.app_state)
+        if self.engine.is_running:
+            self._start_engine()
+
+    def _on_monitor_dev_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        name = self.cmb_monitor.currentData()
+        if not name:
+            return
+        self.app_state.monitor_device = name
+        save_app_state(self.app_state)
+        if self.engine.is_running:
+            self._start_engine()
+
+    def _on_monitor_toggled(self, checked: bool) -> None:
+        self.app_state.monitor_enabled = checked
+        self.engine.set_monitor(checked, self.app_state.monitor_gain_db)
+        save_app_state(self.app_state)
+
+    def _on_monitor_gain_changed(self, gain_db: float) -> None:
+        if self._ui_syncing:
+            return
+        self.app_state.monitor_gain_db = gain_db
+        self.engine.set_monitor(self.app_state.monitor_enabled, gain_db)
+        save_app_state(self.app_state)
+
+    def _on_bypass_toggled(self, checked: bool) -> None:
+        self.act_tray_bypass.setChecked(checked)
+        if self._ui_syncing:
+            return
+        self.profile.bypass = checked
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+
+    def _on_denoiser_backend_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        key = self.cmb_denoiser.currentData()
+        if key:
+            self.profile.denoiser.backend = key
+            self.engine.update_profile(self.profile)
+            save_profile(self.profile)
+
+    def _on_fx_mode_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        key = self.cmb_fx_mode.currentData()
+        if key:
+            self.profile.voice_fx.mode = key
+            self.engine.update_profile(self.profile)
+            save_profile(self.profile)
+
+    def _select_preset(self, preset_name: str) -> None:
+        apply_preset(self.profile, preset_name)
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+        self._sync_ui_from_profile()
+
+    def _toggle_engine(self) -> None:
+        if self.engine.is_running:
+            self.engine.stop()
+            self._update_power_button(False)
+        else:
+            self._start_engine()
+
+    def _start_engine(self) -> None:
+        in_dev = find_device_by_name(self.input_devices, self.cmb_input.currentData() or "")
+        out_dev = find_device_by_name(self.output_devices, self.cmb_output.currentData() or "")
+        mon_dev = find_device_by_name(self.monitor_devices, self.cmb_monitor.currentData() or "")
+        if in_dev is None or out_dev is None:
+            QMessageBox.warning(self, "PENOISA", "Selecione um microfone de entrada e uma saída virtual válidos.")
+            return
+        try:
+            self.btn_power.setText("Carregando modelo...")
+            self.btn_power.setEnabled(False)
+            QApplication.processEvents()
+            self.engine.start(input_dev=in_dev, output_dev=out_dev, monitor_dev=mon_dev)
+            self._update_power_button(True)
+        except Exception as exc:
+            self._update_power_button(False)
+            QMessageBox.critical(
+                self,
+                "Erro ao iniciar áudio WASAPI",
+                f"Não foi possível iniciar o stream de áudio:\n{exc}\n\n"
+                "Verifique se os dispositivos estão em 48000 Hz e não estão bloqueados em modo exclusivo.",
+            )
+        finally:
+            self.btn_power.setEnabled(True)
+
+    def _update_power_button(self, running: bool) -> None:
+        self.btn_power.setText("■ Parar Engine" if running else "▶ Iniciar Engine")
+        self.btn_power.setProperty("running", "true" if running else "false")
+        self.btn_power.style().unpolish(self.btn_power)
+        self.btn_power.style().polish(self.btn_power)
+        self.tray.setIcon(create_app_icon(active=running))
+
+    def _on_calibrate_clicked(self) -> None:
+        if not self.engine.is_running:
+            self._start_engine()
+            if not self.engine.is_running:
+                return
+        self.btn_calibrate.setEnabled(False)
+        self.cal_progress.setValue(0)
+        self.cal_progress.setVisible(True)
+        self.lbl_cal_status.setText("Fique em silêncio por 3s...")
+        self.lbl_cal_status.setStyleSheet("color: #f59e0b; font-size: 11px;")
+        self.engine.start_calibration(
+            seconds=3.0,
+            on_complete=lambda cal: self.calibration_finished.emit(cal),
+        )
+
+    def _on_calibration_done(self, cal: NoiseCalibration) -> None:
+        self.btn_calibrate.setEnabled(True)
+        self.cal_progress.setVisible(False)
+        self.profile.calibration = cal
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+        self._sync_ui_from_profile()
+
+    # ------------------------------------------------------------------ Telemetry Loop
+    def _update_telemetry(self) -> None:
+        if self.engine.is_calibrating:
+            self.cal_progress.setValue(int(self.engine.calibration_progress * 100))
+
+        if not self.engine.is_running:
+            self.meter_in.set_levels(-96.0, -96.0)
+            self.meter_out.set_levels(-96.0, -96.0)
+            return
+
+        m = self.engine.metrics
+        self.meter_in.set_levels(m.input_rms_db, m.input_peak_db)
+        self.meter_out.set_levels(m.output_rms_db, m.output_peak_db)
+        notches = (
+            self.profile.calibration.notch_freqs_hz
+            if (self.profile.calibration.calibrated and self.profile.denoiser.use_calibration_notches)
+            else []
+        )
+        self.spectrum.update_spectra(m.input_spectrum, m.output_spectrum, notch_freqs=notches)
+
+        lat = self.engine.estimated_latency_ms()
+        self.pill_latency.setText(f"Latência: ~{lat:.0f} ms")
+        self.pill_dsp.setText(f"DSP: {m.process_ms:.2f} ms ({m.cpu_load_pct:.0f}%)")
+        self.pill_nr.setText(f"Redução: -{m.noise_reduction_db:.1f} dB")
+        if self.profile.denoiser.aec_enabled:
+            if m.aec_far_active:
+                self.pill_aec.setText(f"AEC: -{m.aec_erle_db:.1f} dB")
+            else:
+                self.pill_aec.setText("AEC: ON")
+        else:
+            self.pill_aec.setText("AEC: OFF")
+        if self.profile.bypass:
+            self.pill_gate.setText("BYPASS")
+            self.pill_gate.setStyleSheet(
+                'background:#4d2d00; border:1px solid #f59e0b; border-radius:6px; padding:4px 9px; color:#fbbf24; font-family:Consolas; font-size:11px;'
+            )
+        else:
+            gate_txt = "VOZ" if m.gate_open else "SILÊNCIO"
+            if m.vad_prob is not None:
+                gate_txt = f"VAD {m.vad_prob:.0%}"
+            self.pill_gate.setText(gate_txt)
+            self.pill_gate.setStyleSheet("")

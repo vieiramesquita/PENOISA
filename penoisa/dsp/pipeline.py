@@ -1,0 +1,206 @@
+"""Unified real-time audio pipelines (InputPipeline now, extensible BasePipeline for OutputPipeline v0.2)."""
+
+from __future__ import annotations
+
+import math
+import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from penoisa.config import PeripheralProfile
+from penoisa.dsp.aec import AcousticEchoCanceller
+from penoisa.dsp.denoisers import DenoiserManager
+from penoisa.dsp.voice_chain import CalibrationNotchBank, VoiceChainProcessor
+from penoisa.dsp.voice_fx import VoiceFXProcessor
+
+
+def _rms_db(x: np.ndarray) -> float:
+    rms = float(np.sqrt(np.mean(x.astype(np.float64) ** 2) + 1e-12))
+    return max(20.0 * math.log10(rms), -96.0)
+
+
+def _peak_db(x: np.ndarray) -> float:
+    peak = float(np.max(np.abs(x))) if x.size else 0.0
+    return max(20.0 * math.log10(peak + 1e-12), -96.0)
+
+
+def _spectrum_bands(x: np.ndarray, n_bands: int = 48, sr: int = 48000) -> np.ndarray:
+    """Compute log-spaced magnitude spectrum in dB [-80..0] for real-time UI visualization."""
+    n = max(x.size, 256)
+    if x.size < n:
+        buf = np.zeros(n, dtype=np.float32)
+        buf[: x.size] = x
+    else:
+        buf = x[:n]
+    win = np.hanning(n).astype(np.float32)
+    mag = np.abs(np.fft.rfft(buf * win)) / (n * 0.5)
+    freqs = np.fft.rfftfreq(n, d=1.0 / sr)
+    edges = np.geomspace(50.0, min(sr * 0.45, 18000.0), n_bands + 1)
+    bands = np.empty(n_bands, dtype=np.float32)
+    for i in range(n_bands):
+        mask = (freqs >= edges[i]) & (freqs < edges[i + 1])
+        val = float(np.mean(mag[mask])) if np.any(mask) else float(mag[min(i + 1, mag.size - 1)])
+        bands[i] = max(20.0 * math.log10(val + 1e-7), -80.0)
+    return bands
+
+
+@dataclass
+class PipelineMetrics:
+    """Thread-safe snapshot of real-time telemetry for the desktop UI."""
+
+    input_rms_db: float = -96.0
+    input_peak_db: float = -96.0
+    output_rms_db: float = -96.0
+    output_peak_db: float = -96.0
+    noise_reduction_db: float = 0.0
+    aec_erle_db: float = 0.0
+    aec_far_active: bool = False
+    comp_gain_reduction_db: float = 0.0
+    gate_open: bool = True
+    vad_prob: float | None = None
+    process_ms: float = 0.0
+    cpu_load_pct: float = 0.0
+    input_spectrum: np.ndarray = field(default_factory=lambda: np.full(48, -80.0, dtype=np.float32))
+    output_spectrum: np.ndarray = field(default_factory=lambda: np.full(48, -80.0, dtype=np.float32))
+
+
+class BaseAudioPipeline(ABC):
+    """Base contract for PENOISA input and future output DSP pipelines."""
+
+    def __init__(self, sample_rate: int = 48000) -> None:
+        self.sample_rate = sample_rate
+        self.metrics = PipelineMetrics()
+
+    @abstractmethod
+    def process_block(self, audio: np.ndarray) -> np.ndarray:
+        """Process one audio block and return processed audio of identical shape."""
+
+    @abstractmethod
+    def reset(self) -> None:
+        """Clear stateful buffers and filter histories."""
+
+
+class InputPipeline(BaseAudioPipeline):
+    """Full microphone enhancement pipeline:
+    Input Gain -> Room Calibration Notches -> Spectral Pre-Clean + Neural Denoiser
+    -> Broadcast Voice Chain -> Creative Voice FX.
+    """
+
+    def __init__(self, profile: PeripheralProfile, sample_rate: int = 48000) -> None:
+        super().__init__(sample_rate)
+        self.profile = profile
+        self.aec = AcousticEchoCanceller(sample_rate=sample_rate)
+        self.notches = CalibrationNotchBank(sample_rate=sample_rate)
+        self.denoiser = DenoiserManager(sample_rate=sample_rate)
+        self.voice_chain = VoiceChainProcessor(sample_rate=sample_rate)
+        self.voice_fx = VoiceFXProcessor(sample_rate=sample_rate)
+        self._apply_profile_calibration(profile)
+        self._frame_counter = 0
+
+    def _apply_profile_calibration(self, profile: PeripheralProfile) -> None:
+        cal = profile.calibration
+        if cal.calibrated and profile.denoiser.use_calibration_notches:
+            self.notches.set_frequencies(cal.notch_freqs_hz)
+        else:
+            self.notches.set_frequencies([])
+        self.denoiser.apply_calibration(cal)
+
+    def update_profile(self, profile: PeripheralProfile) -> None:
+        self.profile = profile
+        self._apply_profile_calibration(profile)
+
+    def preload(self) -> None:
+        """Preload active denoiser model before starting the live audio stream."""
+        self.denoiser.preload(self.profile.denoiser.backend)
+
+    def reset(self) -> None:
+        self.aec.reset()
+        self.notches.reset()
+        self.denoiser.reset()
+        self.voice_chain.reset()
+        self.voice_fx.reset()
+
+    def process_block(self, audio: np.ndarray, far_end: np.ndarray | None = None) -> np.ndarray:
+        t0 = time.perf_counter()
+        raw = np.asarray(audio, dtype=np.float32).reshape(-1)
+        if raw.size == 0:
+            return raw
+
+        prof = self.profile
+        # Input trim gain
+        if abs(prof.input_gain_db) > 1e-3:
+            gain = float(10.0 ** (prof.input_gain_db / 20.0))
+            x = np.clip(raw * gain, -1.0, 1.0)
+        else:
+            x = raw
+
+        in_rms = _rms_db(x)
+        in_peak = _peak_db(x)
+
+        if prof.bypass:
+            out = x
+            nr_db = 0.0
+            aec_db = 0.0
+            aec_active = False
+            gr_db = 0.0
+            gate_open = True
+            vad = None
+        else:
+            # 0. Acoustic Echo Cancellation (cancels Discord/speaker bleed before denoiser)
+            if prof.denoiser.aec_enabled and far_end is not None:
+                y = self.aec.process(x, far_end, strength=prof.denoiser.aec_strength)
+                aec_db = self.aec.last_erle_db
+                aec_active = self.aec.far_end_active
+            else:
+                y = x
+                aec_db = 0.0
+                aec_active = False
+
+            # 1. Learned room/USB tonal hum notches
+            y = self.notches.process(y) if prof.denoiser.use_calibration_notches else y
+
+            # 2. Neural + spectral noise suppression
+            y = self.denoiser.process(y, prof.denoiser, calibration=prof.calibration)
+            denoised_rms = _rms_db(y)
+            nr_db = max(0.0, in_rms - denoised_rms)
+            vad = self.denoiser.last_vad_prob
+
+            # 3. Broadcast vocal chain (HPF, EQ, De-Esser, Gate, Compressor, Limiter)
+            y = self.voice_chain.process(y, prof.voice_chain, vad_prob=vad)
+            gr_db = self.voice_chain.gain_reduction_db
+            gate_open = self.voice_chain.gate_open
+
+            # 4. Creative voice FX (Radio, Robot, Cyborg, Megaphone, Studio, Clean)
+            out = self.voice_fx.process(y, prof.voice_fx)
+
+        # Safety guard against any non-finite values
+        if not np.all(np.isfinite(out)):
+            out = np.nan_to_num(out, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        block_ms = (raw.size / self.sample_rate) * 1000.0
+
+        # Update spectrum every 2nd block (~50 Hz) to keep audio callback lean
+        self._frame_counter += 1
+        if self._frame_counter % 2 == 0:
+            in_spec = _spectrum_bands(x, n_bands=48, sr=self.sample_rate)
+            out_spec = _spectrum_bands(out, n_bands=48, sr=self.sample_rate)
+            self.metrics.input_spectrum = 0.55 * self.metrics.input_spectrum + 0.45 * in_spec
+            self.metrics.output_spectrum = 0.55 * self.metrics.output_spectrum + 0.45 * out_spec
+
+        self.metrics.input_rms_db = in_rms
+        self.metrics.input_peak_db = in_peak
+        self.metrics.output_rms_db = _rms_db(out)
+        self.metrics.output_peak_db = _peak_db(out)
+        self.metrics.noise_reduction_db = 0.8 * self.metrics.noise_reduction_db + 0.2 * nr_db
+        self.metrics.aec_erle_db = aec_db
+        self.metrics.aec_far_active = aec_active
+        self.metrics.comp_gain_reduction_db = gr_db
+        self.metrics.gate_open = gate_open
+        self.metrics.vad_prob = vad
+        self.metrics.process_ms = 0.85 * self.metrics.process_ms + 0.15 * elapsed_ms
+        self.metrics.cpu_load_pct = min((self.metrics.process_ms / max(block_ms, 0.1)) * 100.0, 999.0)
+
+        return out

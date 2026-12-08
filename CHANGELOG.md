@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to **PENOISA** will be documented in this file.
+Versioning follows [Semantic Versioning](https://semver.org/).
+
+## [0.2.0] - 2026-12-08
+
+### Added
+- **Acoustic Echo Cancellation (AEC)** via Windows WASAPI Loopback (`pyaudiowpatch`) + Partitioned Frequency-Domain Adaptive Filter (FDAF NLMS) and double-talk-safe Residual Echo Suppressor (`penoisa/dsp/aec.py`, `penoisa/audio/loopback.py`), eliminating Discord/speaker bleed into sensitive microphones.
+- **Stereo Output Pipeline** (`penoisa/dsp/output_pipeline.py`, `penoisa/audio/output_engine.py`) with 5-band mastering EQ, psychoacoustic sub-bass harmonic punch, Bass Mono (<130 Hz), Mid/Side Stereo Widener, bus glue compressor, and true-peak limiter.
+- **Linux (PipeWire / PulseAudio) & WSL2 (WSLg) support** (`penoisa/platform_info.py`, `penoisa/audio/linux_virtual.py`, `scripts/setup_linux.sh`), including 1-click creation of `PENOISA_Virtual_Mic` and `PENOISA_Music_Enhancer` via `pactl`.
+- **Cross-platform Integration Diagnostics** (`--diagnose` + UI alert banner + Discord/OBS setup guide).
+
+### Fixed
+- **Ciborgue Grave silent output:** replaced `pedalboard.PitchShift` (which returned 0 samples on 10 ms blocks) with a zero-priming dual-tap modulated delay-line real-time pitch shifter (`_RealtimePitchShifter`).
+- **End-of-sentence word duplication / slapback echo:** fixed `DeepFilterNet3Denoiser` framing buffer priming (`512` samples) and exact `1536`-sample dry-delay phase alignment, defaulted DeepFilterNet3 presets to `strength=1.0` (controlled via native `atten_lim_db`), and added 5 dB hysteresis + 160 ms hold time to the Noise Gate.
+
+## [0.1.0] - 2026-12-08
+
+### Added
+- Initial MVP: 48 kHz real-time input DSP pipeline (DeepFilterNet3 ONNX, RNNoise + VAD, Spectral Gate), 3-second room/microphone calibration with automatic tonal notch filters, broadcast voice chain, creative Voice FX (Studio, Radio with Roger Beep, Robot, Megaphone, Telephone), and PySide6 dark-studio desktop UI with live FFT visualizer and System Tray.

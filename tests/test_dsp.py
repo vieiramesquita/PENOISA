@@ -1,0 +1,316 @@
+"""End-to-end DSP, calibration, denoiser, Voice FX, and UI smoke tests for PENOISA."""
+
+from __future__ import annotations
+
+import os
+import numpy as np
+import pytest
+
+from penoisa.audio.calibration import analyze_room_noise
+from penoisa.audio.integration import diagnose_windows_integration
+from penoisa.config import (
+    BUILTIN_PRESETS,
+    OUTPUT_PRESETS,
+    DenoiserSettings,
+    OutputProfile,
+    VoiceChainSettings,
+    VoiceFXSettings,
+    apply_output_preset,
+    apply_preset,
+    default_profile_for_device,
+)
+from penoisa.dsp.denoisers import DenoiserManager
+from penoisa.dsp.output_pipeline import OutputPipeline
+from penoisa.dsp.pipeline import InputPipeline
+from penoisa.dsp.voice_chain import CalibrationNotchBank, VoiceChainProcessor
+from penoisa.dsp.voice_fx import VoiceFXProcessor
+
+
+SR = 48000
+BLOCK = 480  # 10 ms
+
+
+def test_room_calibration_detects_60hz_and_180hz_hum() -> None:
+    rng = np.random.default_rng(123)
+    t = np.arange(SR * 3, dtype=np.float64) / SR
+    hum = 0.015 * np.sin(2 * np.pi * 60.0 * t) + 0.010 * np.sin(2 * np.pi * 180.0 * t)
+    noise = rng.normal(0.0, 0.002, size=t.size)
+    cal = analyze_room_noise((hum + noise).astype(np.float32), sample_rate=SR)
+
+    assert cal.calibrated is True
+    assert -65.0 < cal.noise_floor_db < -25.0
+    assert len(cal.spectral_noise_mag) == 257
+    # Both 60 Hz and 180 Hz should be detected within ~15 Hz resolution
+    assert any(abs(f - 60.0) <= 15.0 for f in cal.notch_freqs_hz), f"Notches: {cal.notch_freqs_hz}"
+    assert any(abs(f - 180.0) <= 15.0 for f in cal.notch_freqs_hz), f"Notches: {cal.notch_freqs_hz}"
+
+
+def test_notch_bank_attenuates_hum() -> None:
+    t = np.arange(SR, dtype=np.float32) / SR
+    tone = 0.2 * np.sin(2 * np.pi * 120.0 * t).astype(np.float32)
+    bank = CalibrationNotchBank(sample_rate=SR)
+    bank.set_frequencies([120.0], q=20.0)
+
+    outs = [bank.process(tone[i : i + BLOCK]) for i in range(0, tone.size, BLOCK)]
+    y = np.concatenate(outs)
+    # Check steady-state tail attenuation (> 15 dB)
+    in_rms = float(np.sqrt(np.mean(tone[SR // 2 :] ** 2)))
+    out_rms = float(np.sqrt(np.mean(y[SR // 2 :] ** 2)))
+    assert out_rms < in_rms * 0.2
+
+
+@pytest.mark.parametrize("backend", ["deepfilternet3", "rnnoise", "spectral_gate", "off"])
+def test_denoiser_backends_streaming_shape_and_stability(backend: str) -> None:
+    rng = np.random.default_rng(7)
+    dm = DenoiserManager(sample_rate=SR)
+    cfg = DenoiserSettings(backend=backend, strength=1.0, atten_lim_db=45.0)
+
+    out_chunks = []
+    for _ in range(30):
+        noise = rng.normal(0.0, 0.04, size=BLOCK).astype(np.float32)
+        y = dm.process(noise, cfg)
+        assert y.shape == (BLOCK,)
+        assert y.dtype == np.float32
+        assert np.all(np.isfinite(y))
+        out_chunks.append(y)
+
+    if backend != "off":
+        tail = np.concatenate(out_chunks[15:])
+        # All active denoisers should noticeably suppress pure stationary white noise
+        assert float(np.sqrt(np.mean(tail**2))) < 0.025
+
+
+def test_voice_chain_hpf_and_limiter() -> None:
+    vc = VoiceChainProcessor(sample_rate=SR)
+    cfg = VoiceChainSettings(
+        enabled=True,
+        hpf_hz=120.0,
+        gate_enabled=False,
+        compressor_enabled=True,
+        makeup_gain_db=6.0,
+        limiter_ceiling_db=-1.0,
+    )
+    t = np.arange(SR // 2, dtype=np.float32) / SR
+    # Very hot 30 Hz rumble + 1 kHz speech-like tone
+    sig = (0.8 * np.sin(2 * np.pi * 30.0 * t) + 0.6 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)
+    outs = [vc.process(sig[i : i + BLOCK], cfg) for i in range(0, sig.size, BLOCK)]
+    y = np.concatenate(outs)
+    assert np.all(np.isfinite(y))
+    assert float(np.max(np.abs(y))) <= 1.0
+
+
+@pytest.mark.parametrize("mode", ["clean", "studio", "radio", "robot", "cyborg", "megaphone", "telephone"])
+def test_voice_fx_modes_all_stable(mode: str) -> None:
+    fx = VoiceFXProcessor(sample_rate=SR)
+    cfg = VoiceFXSettings(
+        mode=mode,
+        mix=1.0,
+        radio_roger_beep=True,
+        pitch_semitones=-3.0 if mode == "cyborg" else 0.0,
+    )
+    t = np.arange(BLOCK, dtype=np.float32) / SR
+    speech = (0.25 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+    silence = np.zeros(BLOCK, dtype=np.float32)
+
+    # 300 ms speech followed by 400 ms silence (triggers radio roger beep!)
+    outputs = []
+    for _ in range(30):
+        outputs.append(fx.process(speech, cfg))
+    for _ in range(40):
+        outputs.append(fx.process(silence, cfg))
+
+    full = np.concatenate(outputs)
+    assert full.shape == (70 * BLOCK,)
+    assert np.all(np.isfinite(full))
+    assert float(np.max(np.abs(full))) <= 1.0
+
+    if mode == "radio":
+        # Verify the automatic roger beep emitted energy during the silence tail
+        beep_region = np.concatenate(outputs[52:68])
+        assert float(np.max(np.abs(beep_region))) > 0.05
+
+
+def test_input_pipeline_all_builtin_presets() -> None:
+    rng = np.random.default_rng(99)
+    for preset_name in BUILTIN_PRESETS:
+        prof = apply_preset(default_profile_for_device("Microfone (2- Fifine Microphone)"), preset_name)
+        pipe = InputPipeline(prof, sample_rate=SR)
+        for _ in range(8):
+            x = rng.normal(0.0, 0.05, size=BLOCK).astype(np.float32)
+            y = pipe.process_block(x)
+            assert y.shape == (BLOCK,)
+            assert np.all(np.isfinite(y))
+
+
+def test_ui_offscreen_smoke() -> None:
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    from penoisa.ui.main_window import PenoisaMainWindow
+
+    app = QApplication.instance() or QApplication([])
+    win = PenoisaMainWindow()
+    assert win.cmb_input.count() >= 1
+    assert win.cmb_output.count() >= 1
+    win._select_preset("Rádio / Walkie-Talkie")
+    assert win.profile.voice_fx.mode == "radio"
+    win._select_output_preset("Eletrônica / Club Punch")
+    assert win.output_profile.psycho_bass > 0.4
+    win.engine.stop()
+    win.output_engine.stop()
+    win.tray.hide()
+    win.close()
+    app.processEvents()
+
+
+def test_output_pipeline_electronic_presets_and_bass_mono() -> None:
+    t = np.arange(BLOCK, dtype=np.float32) / SR
+    # Asymmetric 55 Hz sub-bass (only in Left channel) + stereo 4 kHz synth
+    left = 0.35 * np.sin(2 * np.pi * 55.0 * t) + 0.15 * np.sin(2 * np.pi * 4000.0 * t)
+    right = 0.05 * np.sin(2 * np.pi * 55.0 * t) - 0.15 * np.sin(2 * np.pi * 4000.0 * t)
+    stereo = np.stack([left, right], axis=1).astype(np.float32)
+
+    for preset_name in OUTPUT_PRESETS:
+        prof = apply_output_preset(OutputProfile(), preset_name)
+        pipe = OutputPipeline(prof, sample_rate=SR)
+        outs = [pipe.process_block(stereo) for _ in range(12)]
+        y = np.vstack(outs)
+        assert y.shape == (12 * BLOCK, 2)
+        assert np.all(np.isfinite(y))
+        assert float(np.max(np.abs(y))) <= 1.0
+
+    # Specifically verify psychoacoustic sub-bass generates harmonic punch (>100 Hz)
+    prof_edm = apply_output_preset(OutputProfile(), "Eletrônica / Club Punch")
+    pipe_edm = OutputPipeline(prof_edm, sample_rate=SR)
+    sub_only = np.stack(
+        [0.3 * np.sin(2 * np.pi * 50.0 * t), 0.3 * np.sin(2 * np.pi * 50.0 * t)], axis=1
+    ).astype(np.float32)
+    out_edm = np.vstack([pipe_edm.process_block(sub_only) for _ in range(15)])
+    # Measure harmonic energy in 95-260 Hz band
+    spec = np.abs(np.fft.rfft(out_edm[-2048:, 0]))
+    freqs = np.fft.rfftfreq(2048, d=1.0 / SR)
+    harm_energy = float(np.mean(spec[(freqs >= 95.0) & (freqs <= 260.0)]))
+    assert harm_energy > 1.0
+
+
+def test_integration_diagnostics_runs_cleanly() -> None:
+    report = diagnose_windows_integration()
+    assert isinstance(report.vb_cable_render_active, bool)
+    assert isinstance(report.vb_cable_capture_active, bool)
+    assert isinstance(report.issues, list)
+
+
+def test_linux_virtual_device_setup_and_teardown_mocked(monkeypatch) -> None:
+    from penoisa.audio import linux_virtual as lv
+
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run_pactl(*args: str, timeout: float = 3.0):
+        calls.append(args)
+        if args == ("info",):
+            return 0, "Server Name: PulseAudio (on PipeWire 1.0.5)", ""
+        if args == ("list", "short", "sinks"):
+            return 0, "42\talsa_output.pci-0000\tPipeWire\ts32le 2ch 48000Hz\tRUNNING", ""
+        if args == ("list", "short", "sources"):
+            return 0, "43\talsa_input.usb-Fifine\tPipeWire\ts16le 1ch 48000Hz\tRUNNING", ""
+        if args[0] == "load-module":
+            return 0, str(100 + len(calls)), ""
+        if args == ("list", "short", "modules"):
+            return 0, "104\tmodule-null-sink\tsink_name=penoisa_mic_sink\n105\tmodule-remap-source\tsource_name=penoisa_mic_virtual", ""
+        if args[0] == "unload-module":
+            return 0, "", ""
+        return 0, "", ""
+
+    monkeypatch.setattr(lv.shutil, "which", lambda name: "/usr/bin/pactl" if name == "pactl" else None)
+    monkeypatch.setattr(lv, "_run_pactl", fake_run_pactl)
+
+    res = lv.setup_linux_virtual_devices(sample_rate=48000, create_music_sink=True)
+    assert res.error == ""
+    assert res.mic_ready is True
+    assert res.music_sink_exists is True
+    assert len(res.created_modules) == 3
+
+    unloaded = lv.teardown_linux_virtual_devices()
+    assert unloaded == 2
+
+
+def test_platform_info_detection() -> None:
+    from penoisa.platform_info import detect_platform
+
+    p = detect_platform()
+    assert p.os_name in ("windows", "linux", "macos", "other")
+    assert len(p.audio_backend) > 0
+
+
+def test_cyborg_pitch_shifter_produces_strong_shifted_audio() -> None:
+    from penoisa.dsp.voice_fx import _RealtimePitchShifter
+
+    # Verify raw pitch shifter drops 220 Hz by -3.5 semitones (~179.7 Hz) with strong RMS
+    ps = _RealtimePitchShifter(sample_rate=SR, window_ms=32.0)
+    t = np.arange(SR, dtype=np.float64) / SR
+    tone = 0.3 * np.sin(2 * np.pi * 220.0 * t)
+    shifted = np.concatenate([ps.process(tone[i : i + BLOCK], -3.5) for i in range(0, tone.size, BLOCK)])
+    tail = shifted[SR // 2 :]
+    assert float(np.sqrt(np.mean(tail**2))) > 0.14
+    spec = np.abs(np.fft.rfft(tail * np.hanning(tail.size)))
+    freqs = np.fft.rfftfreq(tail.size, d=1.0 / SR)
+    peak_hz = float(freqs[int(np.argmax(spec))])
+    assert 165.0 <= peak_hz <= 195.0, f"Expected ~180 Hz, got {peak_hz:.1f} Hz"
+
+    # Verify full Cyborg VoiceFX mode produces strong audible signal (not muted!)
+    fx = VoiceFXProcessor(sample_rate=SR)
+    cfg = VoiceFXSettings(mode="cyborg", mix=1.0, robot_freq_hz=55.0, robot_metallic=0.55, pitch_semitones=-3.5)
+    out = np.concatenate(
+        [fx.process(tone[i : i + BLOCK].astype(np.float32), cfg) for i in range(0, tone.size, BLOCK)]
+    )
+    assert float(np.sqrt(np.mean(out[SR // 3 :] ** 2))) > 0.08
+
+
+def test_deepfilternet3_zero_midstream_dropout() -> None:
+    dm = DenoiserManager(sample_rate=SR)
+    # Use 6 dB attenuation limit so DeepFilterNet3 preserves synthetic test signal energy,
+    # allowing us to catch any midstream framing underflow or zero-insertion across 80 blocks.
+    cfg = DenoiserSettings(backend="deepfilternet3", strength=1.0, atten_lim_db=6.0)
+    t = np.arange(BLOCK * 80, dtype=np.float32) / SR
+    # Speech-like pitch-modulated harmonic tone
+    f0 = 150.0 + 40.0 * np.sin(2 * np.pi * 4.0 * t)
+    phase = 2 * np.pi * np.cumsum(f0) / SR
+    speech_like = (0.20 * np.sin(phase) + 0.10 * np.sin(2 * phase) + 0.06 * np.sin(3 * phase)).astype(np.float32)
+
+    blocks = [dm.process(speech_like[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(80)]
+    post_prime_rms = [float(np.sqrt(np.mean(b**2))) for b in blocks[8:]]
+    assert min(post_prime_rms) > 0.05, f"Midstream dropout detected! min_rms={min(post_prime_rms)}"
+
+
+def test_aec_cancels_speaker_bleed_and_preserves_near_end() -> None:
+    from penoisa.dsp.aec import AcousticEchoCanceller
+
+    rng = np.random.default_rng(42)
+    aec = AcousticEchoCanceller(sample_rate=SR)
+
+    # Simulate 2.0 seconds of loud far-end Discord speech bleeding into mic with 25 ms delay
+    n_blocks = 200
+    far_full = rng.normal(0.0, 0.22, size=BLOCK * n_blocks).astype(np.float32)
+    delay = int(0.025 * SR)  # 25 ms acoustic delay
+    bleed = np.zeros_like(far_full)
+    bleed[delay:] = 0.25 * far_full[:-delay]
+
+    outs = [
+        aec.process(bleed[i * BLOCK : (i + 1) * BLOCK], far_full[i * BLOCK : (i + 1) * BLOCK], strength=0.85)
+        for i in range(n_blocks)
+    ]
+    in_tail_rms = float(np.sqrt(np.mean(bleed[BLOCK * 120 :] ** 2)))
+    out_tail_rms = float(np.sqrt(np.mean(np.concatenate(outs[120:]) ** 2)))
+    erle_db = 20.0 * np.log10((in_tail_rms + 1e-7) / (out_tail_rms + 1e-7))
+    assert erle_db > 10.0, f"Expected >10 dB echo cancellation, got {erle_db:.1f} dB"
+
+    # Now add strong near-end speech while far-end is silent -> voice passes cleanly
+    t = np.arange(BLOCK * 30, dtype=np.float32) / SR
+    near_voice = (0.25 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+    silent_far = np.zeros_like(near_voice)
+    voice_out = np.concatenate(
+        [
+            aec.process(near_voice[i * BLOCK : (i + 1) * BLOCK], silent_far[i * BLOCK : (i + 1) * BLOCK], strength=0.85)
+            for i in range(30)
+        ]
+    )
+    assert float(np.sqrt(np.mean(voice_out[BLOCK * 5 :] ** 2))) > 0.12

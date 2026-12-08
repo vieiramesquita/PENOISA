@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.penoisa/
+models/
+*.onnx
+*.wav
+*.log
+PROJECT_MEMORY.md
+HANDOFF_*.md
+.env
