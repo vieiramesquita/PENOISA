@@ -104,6 +104,52 @@ class VoiceFXProcessor:
         )
         self._exciter_zi = np.zeros((self._exciter_sos.shape[0], 2), dtype=np.float64)
 
+        # Anime Kawaii formant-brightening filter bank (cuts male chest, lifts bright breathy presence)
+        from penoisa.dsp.voice_chain import (
+            _biquad_highshelf_sos,
+            _biquad_peaking_sos,
+        )
+        self._anime_sos = np.vstack([
+            signal.butter(2, 210.0, btype="highpass", fs=sample_rate, output="sos"),
+            _biquad_peaking_sos(280.0, -5.5, 0.9, sample_rate),
+            _biquad_peaking_sos(3100.0, 4.2, 1.1, sample_rate),
+            _biquad_peaking_sos(6500.0, 4.8, 1.3, sample_rate),
+            _biquad_highshelf_sos(10500.0, 3.0, 0.75, sample_rate),
+        ])
+        self._anime_zi = np.zeros((self._anime_sos.shape[0], 2), dtype=np.float64)
+        # Gentle stereo/mono shimmer delay (14 ms modulated chorus for sweet anime voice sparkle)
+        self._anime_chorus_len = int(sample_rate * 0.030)
+        self._anime_chorus_buf = np.zeros(self._anime_chorus_len, dtype=np.float64)
+        self._anime_chorus_pos = 0
+        self._anime_lfo_phase = 0.0
+
+        # Demon Boss dark cavernous short reverb + sub-octave pitch shifter
+        self._demon_pitch_sub = _RealtimePitchShifter(sample_rate=sample_rate, window_ms=38.0)
+        self._demon_d1_len = int(sample_rate * 0.029)
+        self._demon_d2_len = int(sample_rate * 0.047)
+        self._demon_d1 = np.zeros(self._demon_d1_len, dtype=np.float64)
+        self._demon_d2 = np.zeros(self._demon_d2_len, dtype=np.float64)
+        self._demon_p1 = 0
+        self._demon_p2 = 0
+        self._demon_lp_sos = signal.butter(2, 2400.0, btype="lowpass", fs=sample_rate, output="sos")
+        self._demon_lp_zi = np.zeros((self._demon_lp_sos.shape[0], 2), dtype=np.float64)
+
+        # Apollo / Astronaut NASA communications bandpass + helmet micro-reverb + Quindar tone (2525 Hz)
+        self._space_sos = signal.butter(
+            4, [380.0, 2650.0], btype="bandpass", fs=sample_rate, output="sos"
+        )
+        self._space_zi = np.zeros((self._space_sos.shape[0], 2), dtype=np.float64)
+        self._helmet_len = int(sample_rate * 0.017)
+        self._helmet_buf = np.zeros(self._helmet_len, dtype=np.float64)
+        self._helmet_pos = 0
+
+        # Cave / Epic Echo multi-tap canyon delay (145 ms, 285 ms, 430 ms) + progressive lowpass damping
+        self._cave_len = int(sample_rate * 0.480)
+        self._cave_buf = np.zeros(self._cave_len, dtype=np.float64)
+        self._cave_pos = 0
+        self._cave_lp_sos = signal.butter(2, 3000.0, btype="lowpass", fs=sample_rate, output="sos")
+        self._cave_lp_zi = np.zeros((self._cave_lp_sos.shape[0], 2), dtype=np.float64)
+
         # Robot ring-mod oscillator phase & dual comb-filter ring buffers
         self._ring_phase: float = 0.0
         self._comb_len_1 = max(int(sample_rate * 0.0068), 32)  # ~147 Hz metallic resonance
@@ -132,6 +178,22 @@ class VoiceFXProcessor:
         self._phone_zi.fill(0.0)
         self._mega_zi.fill(0.0)
         self._exciter_zi.fill(0.0)
+        self._anime_zi.fill(0.0)
+        self._anime_chorus_buf.fill(0.0)
+        self._anime_chorus_pos = 0
+        self._anime_lfo_phase = 0.0
+        self._demon_pitch_sub.reset()
+        self._demon_d1.fill(0.0)
+        self._demon_d2.fill(0.0)
+        self._demon_p1 = 0
+        self._demon_p2 = 0
+        self._demon_lp_zi.fill(0.0)
+        self._space_zi.fill(0.0)
+        self._helmet_buf.fill(0.0)
+        self._helmet_pos = 0
+        self._cave_buf.fill(0.0)
+        self._cave_pos = 0
+        self._cave_lp_zi.fill(0.0)
         self._ring_phase = 0.0
         self._comb_buf_1.fill(0.0)
         self._comb_buf_2.fill(0.0)
@@ -310,6 +372,142 @@ class VoiceFXProcessor:
         exp = np.sign(quant) * (1.0 / mu) * ((1.0 + mu) ** np.abs(quant) - 1.0)
         return np.tanh(exp * 1.3) * 0.92
 
+    def _process_anime(self, x: np.ndarray) -> np.ndarray:
+        """Bright, sweet, airy anime-girl formant sculpting + subtle shimmer chorus.
+        (Pitch shift +6.5 st is already applied before entering this stage.)
+        """
+        y, self._anime_zi = signal.sosfilt(self._anime_sos, x, zi=self._anime_zi)
+        n = y.size
+        # Write into chorus ring buffer and read with gentle 2.5 Hz LFO modulation (~11-15 ms)
+        buf = self._anime_chorus_buf
+        L = self._anime_chorus_len
+        w_idx = (self._anime_chorus_pos + np.arange(n, dtype=np.int64)) % L
+        buf[w_idx] = y
+
+        lfo_step = 2.0 * math.pi * 2.5 / self.sample_rate
+        lfo_ph = self._anime_lfo_phase + lfo_step * np.arange(1, n + 1, dtype=np.float64)
+        self._anime_lfo_phase = float(lfo_ph[-1] % (2.0 * math.pi))
+        delay = (0.013 + 0.0022 * np.sin(lfo_ph)) * self.sample_rate
+        r_pos = (self._anime_chorus_pos + np.arange(n, dtype=np.float64) - delay) % L
+        ri = r_pos.astype(np.int64)
+        rf = r_pos - ri
+        chorus = (1.0 - rf) * buf[ri] + rf * buf[(ri + 1) % L]
+        self._anime_chorus_pos = int((self._anime_chorus_pos + n) % L)
+
+        # Gentle silky saturation + shimmer blend
+        out = 0.84 * y + 0.22 * chorus
+        return np.tanh(out * 1.25) * 0.92
+
+    def _process_demon(self, x: np.ndarray, dry: np.ndarray) -> np.ndarray:
+        """Deep final-boss demonic voice: -6.5 st main + subtle -12 st sub-layer + dark cavern tail."""
+        sub = self._demon_pitch_sub.process(dry, -11.5)
+        layered = 0.78 * x + 0.35 * sub
+        # Warm menacing saturation + dark lowpass
+        dark = np.tanh(layered * 2.6) * 0.85
+        dark, self._demon_lp_zi = signal.sosfilt(self._demon_lp_sos, dark, zi=self._demon_lp_zi)
+
+        # Short dual-delay cavernous resonance
+        n = dark.size
+        out = np.empty(n, dtype=np.float64)
+        b1, b2 = self._demon_d1, self._demon_d2
+        l1, l2 = self._demon_d1_len, self._demon_d2_len
+        p1, p2 = self._demon_p1, self._demon_p2
+        for i in range(n):
+            d1 = b1[p1]
+            d2 = b2[p2]
+            b1[p1] = dark[i] + 0.42 * d2
+            b2[p2] = dark[i] + 0.38 * d1
+            out[i] = dark[i] + 0.32 * (d1 + d2)
+            p1 = p1 + 1 if p1 + 1 < l1 else 0
+            p2 = p2 + 1 if p2 + 1 < l2 else 0
+        self._demon_p1, self._demon_p2 = p1, p2
+        return np.tanh(out * 1.15) * 0.92
+
+    def _generate_quindar_beep(self, n: int) -> np.ndarray:
+        """Classic NASA Apollo Quindar tone (2475 Hz clean sine beep for ~140 ms)."""
+        out = np.zeros(n, dtype=np.float64)
+        if self._beep_samples_left <= 0:
+            return out
+        count = min(n, self._beep_samples_left)
+        elapsed_start = self._beep_total_samples - self._beep_samples_left
+        idx = np.arange(count, dtype=np.float64) + elapsed_start
+        dphase = 2.0 * math.pi * 2475.0 / self.sample_rate
+        phases = self._beep_phase + dphase * np.arange(1, count + 1, dtype=np.float64)
+        self._beep_phase = float(phases[-1] % (2.0 * math.pi))
+        fade = max(int(self.sample_rate * 0.008), 1)
+        env = np.clip(np.minimum(idx / fade, (self._beep_total_samples - idx) / fade), 0.0, 1.0)
+        out[:count] = 0.20 * env * np.sin(phases)
+        self._beep_samples_left -= count
+        return out
+
+    def _process_space(self, x: np.ndarray, cfg: VoiceFXSettings) -> np.ndarray:
+        """NASA Apollo astronaut voice: helmet resonance + comms bandpass + cosmic hiss + Quindar beep."""
+        n = x.size
+        rms = float(np.sqrt(np.mean(x * x) + 1e-12))
+        if rms > 0.022:
+            self._talking = True
+            self._speech_samples += n
+            self._silence_samples = 0
+        elif self._talking:
+            self._silence_samples += n
+            if self._silence_samples >= int(self.sample_rate * 0.26):
+                if cfg.radio_roger_beep and self._speech_samples >= int(self.sample_rate * 0.22):
+                    self._beep_samples_left = int(self.sample_rate * 0.140)
+                    self._beep_total_samples = self._beep_samples_left
+                    self._beep_phase = 0.0
+                self._talking = False
+                self._speech_samples = 0
+                self._silence_samples = 0
+
+        # Subtle hollow helmet resonance (17 ms short comb)
+        hb = self._helmet_buf
+        hl = self._helmet_len
+        hp = self._helmet_pos
+        helm = np.empty(n, dtype=np.float64)
+        for i in range(n):
+            d = hb[hp]
+            hb[hp] = x[i] + 0.34 * d
+            helm[i] = 0.78 * x[i] + 0.34 * d
+            hp = hp + 1 if hp + 1 < hl else 0
+        self._helmet_pos = hp
+
+        sat = np.tanh(helm * 2.4) * 0.85
+        y, self._space_zi = signal.sosfilt(self._space_sos, sat, zi=self._space_zi)
+
+        if cfg.radio_static > 0.005:
+            white = self._rng.standard_normal(n)
+            static, self._static_zi = signal.sosfilt(self._static_sos, white, zi=self._static_zi)
+            y = y + static * (cfg.radio_static * 0.028)
+
+        if cfg.radio_roger_beep and self._beep_samples_left > 0:
+            y = y + self._generate_quindar_beep(n)
+
+        return np.tanh(y * 1.2) * 0.92
+
+    def _process_cave(self, x: np.ndarray) -> np.ndarray:
+        """Epic canyon / stadium multi-tap echo (145 ms, 285 ms, 430 ms) with damped lowpass tail."""
+        n = x.size
+        buf = self._cave_buf
+        L = self._cave_len
+        pos = self._cave_pos
+        t1 = int(self.sample_rate * 0.145)
+        t2 = int(self.sample_rate * 0.285)
+        t3 = int(self.sample_rate * 0.430)
+
+        wet = np.empty(n, dtype=np.float64)
+        for i in range(n):
+            e1 = buf[(pos - t1) % L]
+            e2 = buf[(pos - t2) % L]
+            e3 = buf[(pos - t3) % L]
+            echo = 0.48 * e1 + 0.32 * e2 + 0.20 * e3
+            buf[pos] = x[i] + 0.28 * e1
+            wet[i] = echo
+            pos = pos + 1 if pos + 1 < L else 0
+        self._cave_pos = pos
+
+        wet, self._cave_lp_zi = signal.sosfilt(self._cave_lp_sos, wet, zi=self._cave_lp_zi)
+        return np.tanh((x + 0.72 * wet) * 1.05) * 0.94
+
     def process(self, audio: np.ndarray, cfg: VoiceFXSettings) -> np.ndarray:
         if audio.size == 0:
             return audio
@@ -317,7 +515,7 @@ class VoiceFXProcessor:
         dry = audio.astype(np.float64, copy=False)
         mode = cfg.mode
 
-        # Optional pitch shift works in any mode (and automatically in cyborg)
+        # Optional pitch shift works in any mode (and automatically in cyborg, anime, demon)
         x = dry
         if abs(cfg.pitch_semitones) >= 0.05:
             x = self._apply_pitch_shift(x, cfg.pitch_semitones)
@@ -336,6 +534,14 @@ class VoiceFXProcessor:
             wet = self._process_megaphone(x, cfg)
         elif mode == "telephone":
             wet = self._process_telephone(x)
+        elif mode == "anime":
+            wet = self._process_anime(x)
+        elif mode == "demon":
+            wet = self._process_demon(x, dry)
+        elif mode == "space":
+            wet = self._process_space(x, cfg)
+        elif mode == "cave":
+            wet = self._process_cave(x)
         else:
             wet = x
 

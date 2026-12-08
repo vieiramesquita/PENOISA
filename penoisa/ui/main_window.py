@@ -90,7 +90,11 @@ PRESET_ICONS: dict[str, str] = {
     "Robô / Androide": "🤖",
     "Ciborgue Grave": "👾",
     "Megafone": "📢",
-    "Cru (Bypass)": "🔇",
+    "Anime Kawaii": "🌸",
+    "Demônio / Boss": "😈",
+    "Astronauta / Apollo": "🚀",
+    "Caverna / Eco Épico": "🎤",
+    "Cru (Bypass)": "🔌",
 }
 
 
@@ -654,6 +658,10 @@ class PenoisaMainWindow(QMainWindow):
             ("robot", "Robô / Androide (Ring Mod + Comb Metálico)"),
             ("cyborg", "Ciborgue Grave (Ring Mod + Drive + Pitch)"),
             ("megaphone", "Megafone (Drive Nasal)"),
+            ("anime", "Anime Kawaii 🌸 (Voz Feminina Aguda + Shimmer)"),
+            ("demon", "Demônio / Boss Final 😈 (Sub-Oitava + Caverna)"),
+            ("space", "Astronauta / Apollo 🚀 (Capacete + Quindar Tone)"),
+            ("cave", "Caverna / Eco Épico 🎤 (Multi-Tap Canyon)"),
             ("telephone", "Telefone Clássico (8-bit mu-law)"),
         ]
         for key, label in fx_modes:
@@ -1007,6 +1015,10 @@ class PenoisaMainWindow(QMainWindow):
                 self.cmb_input.setCurrentIndex(idx)
             self.app_state.input_device = in_dev.name
             self.profile = load_profile(in_dev.name)
+            # Normalize legacy v0.1 default preset names to official "Studio Cristalino"
+            if self.profile.preset_name in ("Fifine Studio Cristalino", "Webcam Limpeza Máxima", ""):
+                self.profile.preset_name = "Studio Cristalino"
+                save_profile(self.profile)
         if out_dev:
             idx = self.cmb_output.findData(out_dev.name)
             if idx >= 0:
@@ -1682,10 +1694,47 @@ class PenoisaMainWindow(QMainWindow):
         self._sync_ui_from_profile()
 
     # ------------------------------------------------------------------ Telemetry Loop
-    def _resolve_mascot_state(self) -> tuple[str, float, bool, str]:
-        """Compute active mascot pose, reactive RMS energy, running state, and playful status text."""
-        on_music_tab = self.tabs.currentIndex() == 3
+    def _current_mascot_key(self, on_music_tab: bool = False) -> str:
+        """Map the exact active state/preset 1-to-1 to its dedicated Penosa avatar."""
+        if self.profile.muted:
+            return "mute"
         if on_music_tab or (self.output_engine.is_running and not self.engine.is_running):
+            return "edm"
+        if self.profile.bypass or self.profile.preset_name == "Cru (Bypass)":
+            return "bypass"
+
+        fx_mode = self.profile.voice_fx.mode
+        if fx_mode == "anime":
+            return "anime"
+        if fx_mode == "demon":
+            return "demon"
+        if fx_mode == "space":
+            return "space"
+        if fx_mode == "cave":
+            return "cave"
+        if fx_mode == "megaphone":
+            return "megaphone"
+        if fx_mode in ("radio", "telephone"):
+            return "radio"
+        if fx_mode == "cyborg":
+            return "cyborg"
+        if fx_mode == "robot":
+            return "robot"
+        if fx_mode == "studio" or self.profile.preset_name == "Podcast / Broadcast":
+            return "podcast"
+        if self.profile.preset_name == "Ultra-Leve (Eco)" or self.profile.denoiser.backend == "rnnoise":
+            return "eco"
+        return "studio"
+
+    def _resolve_mascot_state(self) -> tuple[str, float, bool, str]:
+        """Compute active dedicated Penosa avatar, reactive RMS energy, running state, and playful bubble."""
+        on_music_tab = self.tabs.currentIndex() == 3
+        avatar_key = self._current_mascot_key(on_music_tab=on_music_tab)
+
+        if self.profile.muted:
+            return "mute", -96.0, self.engine.is_running, "🔇 Shhh! Bico fechado! (Ctrl+Alt+M)"
+
+        if avatar_key == "edm":
             om = self.output_engine.metrics
             running = self.output_engine.is_running
             if running:
@@ -1700,43 +1749,50 @@ class PenoisaMainWindow(QMainWindow):
 
         if self._transient_mascot_ticks > 0:
             self._transient_mascot_ticks -= 1
-            mode_now = "edm" if on_music_tab else ("radio" if self.profile.voice_fx.mode in ("radio", "megaphone", "telephone") else ("cyborg" if self.profile.voice_fx.mode in ("robot", "cyborg") else "studio"))
             rms_now = self.engine.metrics.output_rms_db if self.engine.is_running else -96.0
-            return mode_now, rms_now, self.engine.is_running, self._transient_mascot_msg
-
-        if self.profile.muted and self.engine.is_running:
-            return "studio", -96.0, True, "🔇 Microfone mutado! (Ctrl+Alt+M)"
+            return avatar_key, rms_now, self.engine.is_running, self._transient_mascot_msg
 
         if self.engine.is_recording_test:
             sec = self.engine.test_recording_progress * 5.0
-            return "studio", self.engine.metrics.output_rms_db, True, f"⏺ Gravando teste ({sec:.1f}s / 5.0s)..."
+            return avatar_key, self.engine.metrics.output_rms_db, True, f"⏺ Gravando teste ({sec:.1f}s / 5.0s)..."
 
         if not self.engine.is_running:
-            fx_mode = self.profile.voice_fx.mode
-            if fx_mode in ("radio", "megaphone", "telephone"):
-                return "radio", -96.0, False, "📻 Rádio armado — aperte Iniciar!"
-            if fx_mode in ("robot", "cyborg"):
-                return "cyborg", -96.0, False, "👾 Cyber-Penosa em standby!"
-            return "studio", -96.0, False, "🐔 No poleiro — aperte Iniciar!"
+            standby_msgs = {
+                "radio": "📻 Rádio armado — aperte Iniciar!",
+                "robot": "🤖 Androide em standby!",
+                "cyborg": "👾 Cyber-Penosa em standby!",
+                "megaphone": "📢 Megafone pronto pro grito!",
+                "anime": "🌸 Kawaii mode pronto~!",
+                "demon": "😈 Boss aguardando invocação...",
+                "space": "🚀 Apollo pronta p/ decolar!",
+                "cave": "🎤 Caverna esperando seu eco...",
+                "podcast": "🎙 Estúdio Podcast pronto!",
+                "eco": "⚡ Modo Eco leve pronto!",
+                "bypass": "🔌 Modo Cru (sem filtro)",
+            }
+            return avatar_key, -96.0, False, standby_msgs.get(avatar_key, "🐔 No poleiro — aperte Iniciar!")
 
         m = self.engine.metrics
         if self.engine.is_calibrating:
             return "studio", m.input_rms_db, True, "🤫 Shhh... Penosa ouvindo a sala!"
 
-        if self.profile.bypass:
-            return "studio", m.input_rms_db, True, "⚠ A/B Bypass: áudio cru do mic"
+        if avatar_key == "bypass":
+            return "bypass", m.input_rms_db, True, "🔌 Modo A/B Cru (sem filtro)"
 
-        fx_mode = self.profile.voice_fx.mode
-        if fx_mode in ("radio", "megaphone", "telephone"):
-            txt = "📻 Câmbio, galinheiro na escuta! Roger!" if m.output_rms_db > -40.0 else "📻 Frequência limpa, câmbio..."
-            return "radio", m.output_rms_db, True, txt
-        if fx_mode in ("robot", "cyborg"):
-            txt = (
-                f"👾 CYBER-PENOSA ({self.profile.voice_fx.pitch_semitones:+.1f} st)!"
-                if fx_mode == "cyborg"
-                else "🤖 PENAS SINTÉTICAS EM OVERCLOCK"
-            )
-            return "cyborg", m.output_rms_db, True, txt
+        active_fx_msgs = {
+            "radio": "📻 Câmbio, galinheiro na escuta! Roger!" if m.output_rms_db > -40.0 else "📻 Frequência limpa, câmbio...",
+            "megaphone": "📢 ATENÇÃO NO CANAL!!" if m.output_rms_db > -40.0 else "📢 Megafone ligado!",
+            "robot": "🤖 PENAS SINTÉTICAS ATIVAS!",
+            "cyborg": f"👾 CYBER-PENOSA ({self.profile.voice_fx.pitch_semitones:+.1f} st)!",
+            "anime": "🌸 Yamete kudasai~! ✨" if m.output_rms_db > -40.0 else "🌸 Penosa Kawaii no ar~!",
+            "demon": "😈 TREMA PERANTE O BOSS!!" if m.output_rms_db > -40.0 else "😈 Fogo acústico pronto...",
+            "space": "🚀 Houston, a Penosa pousou! *BEEP*" if m.output_rms_db > -40.0 else "🚀 Em órbita lunar...",
+            "cave": "🎤 ECOOO... ecooo... eco..." if m.output_rms_db > -40.0 else "🎤 Na caverna de cristais...",
+            "podcast": "🎙 No ar — voz de rádio FM!" if m.output_rms_db > -38.0 else "🎙 Estúdio Podcast pronto!",
+            "eco": "⚡ Ultra-leve RNNoise + VAD!" if m.output_rms_db > -38.0 else "⚡ Economizando CPU no poleiro!",
+        }
+        if avatar_key in active_fx_msgs:
+            return avatar_key, m.output_rms_db, True, active_fx_msgs[avatar_key]
 
         if self.profile.denoiser.aec_enabled and m.aec_far_active and m.aec_erle_db >= 2.0:
             return "studio", m.output_rms_db, True, f"🛡 Eco bicado pra fora (-{m.aec_erle_db:.0f} dB)!"

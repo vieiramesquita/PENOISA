@@ -30,9 +30,12 @@ DEFAULT_HOTKEYS: tuple[HotkeyBinding, ...] = (
     HotkeyBinding(102, "Ctrl + Alt + 2", "preset:Rádio / Walkie-Talkie", ord("2")),
     HotkeyBinding(103, "Ctrl + Alt + 3", "preset:Robô / Androide", ord("3")),
     HotkeyBinding(104, "Ctrl + Alt + 4", "preset:Ciborgue Grave", ord("4")),
-    HotkeyBinding(105, "Ctrl + Alt + 5", "preset:Megafone", ord("5")),
-    HotkeyBinding(106, "Ctrl + Alt + B", "toggle:bypass", ord("B")),
-    HotkeyBinding(107, "Ctrl + Alt + M", "toggle:mute", ord("M")),
+    HotkeyBinding(105, "Ctrl + Alt + 5", "preset:Anime Kawaii", ord("5")),
+    HotkeyBinding(106, "Ctrl + Alt + 6", "preset:Demônio / Boss", ord("6")),
+    HotkeyBinding(107, "Ctrl + Alt + 7", "preset:Astronauta / Apollo", ord("7")),
+    HotkeyBinding(108, "Ctrl + Alt + 8", "preset:Caverna / Eco Épico", ord("8")),
+    HotkeyBinding(109, "Ctrl + Alt + B", "toggle:bypass", ord("B")),
+    HotkeyBinding(110, "Ctrl + Alt + M", "toggle:mute", ord("M")),
 )
 
 

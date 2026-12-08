@@ -23,6 +23,10 @@ VoiceFXMode = Literal[
     "cyborg",
     "megaphone",
     "telephone",
+    "anime",
+    "demon",
+    "space",
+    "cave",
 ]
 
 
@@ -255,38 +259,21 @@ def save_app_state(state: AppState) -> None:
 
 
 def default_profile_for_device(device_name: str) -> PeripheralProfile:
-    """Create a smart baseline profile tailored to the detected microphone."""
+    """Create a smart baseline profile tailored to the detected microphone — always defaulting to Studio Cristalino."""
     key = device_slug(device_name)
     lower = device_name.lower()
 
-    profile = PeripheralProfile(device_key=key, device_name=device_name)
+    profile = PeripheralProfile(device_key=key, device_name=device_name, preset_name="Studio Cristalino")
+    apply_preset(profile, "Studio Cristalino")
     if "fifine" in lower:
-        # USB condenser/dynamic Fifine mics often benefit from mild low-end proximity trim
-        # and gentle sibilance control around 6-8 kHz.
-        profile.preset_name = "Fifine Studio Cristalino"
-        profile.voice_chain.hpf_hz = 85.0
+        # Mild proximity trim + sibilance control tailored for USB Fifine microphones
         profile.voice_chain.low_gain_db = -2.0
-        profile.voice_chain.mid_gain_db = 2.0
-        profile.voice_chain.high_gain_db = 1.0
         profile.voice_chain.deesser_amount = 0.40
-        profile.voice_chain.makeup_gain_db = 3.5
     elif "xwf" in lower or "webcam" in lower or "camera" in lower:
-        # Webcam microphones have higher ambient pickup and tinny highs.
-        profile.preset_name = "Webcam Limpeza Máxima"
-        profile.denoiser.atten_lim_db = 60.0
-        profile.voice_chain.hpf_hz = 110.0
-        profile.voice_chain.low_gain_db = 2.5
-        profile.voice_chain.mid_gain_db = 1.5
-        profile.voice_chain.high_gain_db = -1.5
-        profile.voice_chain.makeup_gain_db = 4.5
-    else:
-        # Generic / Realtek P2 headset mic
-        profile.preset_name = "Studio Cristalino"
-        profile.voice_chain.hpf_hz = 85.0
-        profile.voice_chain.low_gain_db = 0.5
-        profile.voice_chain.mid_gain_db = 1.8
-        profile.voice_chain.high_gain_db = 1.0
-        profile.voice_chain.makeup_gain_db = 4.0
+        profile.denoiser.atten_lim_db = 55.0
+        profile.voice_chain.hpf_hz = 105.0
+        profile.voice_chain.low_gain_db = 2.0
+        profile.voice_chain.high_gain_db = -1.0
 
     return profile
 
@@ -446,6 +433,88 @@ BUILTIN_PRESETS: dict[str, dict] = {
             "mix": 1.0,
             "radio_drive": 0.72,
             "radio_static": 0.05,
+            "pitch_semitones": 0.0,
+        },
+    },
+    "Anime Kawaii": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 45.0},
+        "voice_chain": {
+            "enabled": True,
+            "hpf_hz": 160.0,
+            "low_gain_db": -4.0,
+            "mid_gain_db": 2.5,
+            "high_gain_db": 3.5,
+            "deesser_amount": 0.40,
+            "compressor_enabled": True,
+            "comp_threshold_db": -22.0,
+            "comp_ratio": 3.5,
+            "makeup_gain_db": 4.0,
+        },
+        "voice_fx": {
+            "mode": "anime",
+            "mix": 1.0,
+            "pitch_semitones": 6.5,
+        },
+    },
+    "Demônio / Boss": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 45.0},
+        "voice_chain": {
+            "enabled": True,
+            "hpf_hz": 55.0,
+            "low_gain_db": 4.5,
+            "mid_gain_db": 1.0,
+            "high_gain_db": -1.5,
+            "deesser_amount": 0.15,
+            "compressor_enabled": True,
+            "comp_threshold_db": -24.0,
+            "comp_ratio": 5.0,
+            "makeup_gain_db": 4.5,
+        },
+        "voice_fx": {
+            "mode": "demon",
+            "mix": 1.0,
+            "pitch_semitones": -6.5,
+        },
+    },
+    "Astronauta / Apollo": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 45.0},
+        "voice_chain": {
+            "enabled": True,
+            "hpf_hz": 130.0,
+            "low_gain_db": -3.0,
+            "mid_gain_db": 2.5,
+            "high_gain_db": -1.5,
+            "deesser_amount": 0.20,
+            "compressor_enabled": True,
+            "comp_threshold_db": -24.0,
+            "comp_ratio": 5.0,
+            "makeup_gain_db": 4.0,
+        },
+        "voice_fx": {
+            "mode": "space",
+            "mix": 1.0,
+            "radio_static": 0.12,
+            "radio_roger_beep": True,
+            "pitch_semitones": 0.0,
+        },
+    },
+    "Caverna / Eco Épico": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 42.0},
+        "voice_chain": {
+            "enabled": True,
+            "hpf_hz": 85.0,
+            "low_gain_db": 1.5,
+            "mid_gain_db": 2.0,
+            "high_gain_db": 1.5,
+            "deesser_amount": 0.30,
+            "compressor_enabled": True,
+            "comp_threshold_db": -22.0,
+            "comp_ratio": 3.5,
+            "makeup_gain_db": 3.5,
+        },
+        "voice_fx": {
+            "mode": "cave",
+            "mix": 0.90,
             "pitch_semitones": 0.0,
         },
     },

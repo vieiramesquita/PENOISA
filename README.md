@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.5.0-00d4ff?style=for-the-badge" alt="Version 0.5.0" />
+  <img src="https://img.shields.io/badge/version-0.6.0-00d4ff?style=for-the-badge" alt="Version 0.6.0" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
@@ -17,13 +17,19 @@
 
 ---
 
-## Conheça a Penosa 🐔🎧 (Interface Reativa ao Vivo)
+## Conheça a Penosa 🐔🎧 (14 Avatares Dedicados Reativos ao Vivo)
 
-A **Penosa** — nossa galinha acústica futurista com crista de equalizador holográfico — reage a 30 FPS ao volume da sua voz/música, ao bloqueio de eco (AEC) e troca automaticamente de visual e paleta neon conforme o modo ativo:
+A **Penosa** — nossa galinha acústica futurista com crista de equalizador holográfico — tem um **avatar exclusivo para cada perfil da Soundboard + Mute + DJ Bass**, reagindo a 30 FPS ao volume da sua voz/música:
 
-| ✨ Penosa Studio | 📻 Penosa Rádio | 👾 Cyber-Penosa | 🔊 DJ Penosa Bass |
+| ✨ Penosa Studio | 🌸 Penosa Kawaii | 😈 Penosa Boss | 🚀 Penosa Apollo |
 | :---: | :---: | :---: | :---: |
-| <img src="penoisa/assets/mascot_studio.png" width="170" /> | <img src="penoisa/assets/mascot_radio.png" width="170" /> | <img src="penoisa/assets/mascot_cyborg.png" width="170" /> | <img src="penoisa/assets/mascot_edm.png" width="170" /> |
+| <img src="penoisa/assets/mascot_studio.png" width="160" /> | <img src="penoisa/assets/mascot_anime.png" width="160" /> | <img src="penoisa/assets/mascot_demon.png" width="160" /> | <img src="penoisa/assets/mascot_space.png" width="160" /> |
+
+| 📻 Penosa Rádio | 👾 Cyber-Penosa | 🎤 Penosa Caverna | 🔇 Mic Mutado |
+| :---: | :---: | :---: | :---: |
+| <img src="penoisa/assets/mascot_radio.png" width="160" /> | <img src="penoisa/assets/mascot_cyborg.png" width="160" /> | <img src="penoisa/assets/mascot_cave.png" width="160" /> | <img src="penoisa/assets/mascot_mute.png" width="160" /> |
+
+*(+ **🔊 DJ Penosa Bass**, **🎙 Podcast**, **⚡ Eco**, **🤖 Androide**, **📢 Megafone** e **🔌 Raw Bypass**!)*
 
 ---
 
@@ -40,7 +46,7 @@ A **Penosa** — nossa galinha acústica futurista com crista de equalizador hol
   - Aprende o piso de ruído estacionário da sala e cria *notch filters* cirúrgicos para zumbidos tonais (60 Hz, 120 Hz, 180 Hz, ventoinha, coil whine USB).
 - **Auto-Distância ("Modo Cadeira Deitada"):** Auto-Leveler guiado por fala (congela no silêncio — zero *noise pumping*) + restauração dinâmica de proximidade (devolve corpo vocal em 150 Hz, corta som de quarto em 480 Hz e realça clareza em 3.2 kHz quando você afasta do microfone).
 - **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate com histerese (5 dB) + hold time (160 ms), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
-- **Voice FX em Tempo Real:** `Studio Broadcast`, `Rádio / Walkie-Talkie` (bandpass + saturação + estática + **Roger Beep automático**), `Robô / Androide`, `Ciborgue Grave` (Pitch Shifter Dual-Tap real-time sem priming mudo + Ring Mod), `Megafone` e `Telefone`.
+- **Soundboard de 12 Voice FX em Tempo Real:** `Studio Cristalino` *(padrão)*, `Podcast`, `Ultra-Leve (Eco)`, `Rádio / Walkie-Talkie` (+ **Roger Beep**), `Robô`, `Ciborgue Grave`, `Megafone`, `Anime Kawaii 🌸` (+6.5 st + formante feminino/shimmer), `Demônio / Boss 😈` (sub-oitava + caverna), `Astronauta / Apollo 🚀` (capacete + **Quindar Tone**), `Caverna / Eco Épico 🎤` e `Cru (Bypass)`.
 - **Pipeline de Saída Estéreo + AutoEQ (Música Eletrônica, Jogos e Calls):**
   - **AutoEQ de Fones/Caixas:** curvas Harman embutidas + importador de arquivos `.txt` do AutoEQ.app / Equalizer APO.
   - **Sub-Bass Psicoacústico** (harmônicas 95–310 Hz), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, EQ 5 bandas estéreo, Bus Punch Compressor e True-Peak Limiter.

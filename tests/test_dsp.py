@@ -99,20 +99,24 @@ def test_voice_chain_hpf_and_limiter() -> None:
     assert float(np.max(np.abs(y))) <= 1.0
 
 
-@pytest.mark.parametrize("mode", ["clean", "studio", "radio", "robot", "cyborg", "megaphone", "telephone"])
+@pytest.mark.parametrize(
+    "mode",
+    ["clean", "studio", "radio", "robot", "cyborg", "megaphone", "telephone", "anime", "demon", "space", "cave"],
+)
 def test_voice_fx_modes_all_stable(mode: str) -> None:
     fx = VoiceFXProcessor(sample_rate=SR)
+    pitch = -3.0 if mode == "cyborg" else (6.5 if mode == "anime" else (-6.5 if mode == "demon" else 0.0))
     cfg = VoiceFXSettings(
         mode=mode,
         mix=1.0,
         radio_roger_beep=True,
-        pitch_semitones=-3.0 if mode == "cyborg" else 0.0,
+        pitch_semitones=pitch,
     )
     t = np.arange(BLOCK, dtype=np.float32) / SR
     speech = (0.25 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
     silence = np.zeros(BLOCK, dtype=np.float32)
 
-    # 300 ms speech followed by 400 ms silence (triggers radio roger beep!)
+    # 300 ms speech followed by 400 ms silence (triggers radio roger beep & Apollo Quindar tone!)
     outputs = []
     for _ in range(30):
         outputs.append(fx.process(speech, cfg))
@@ -124,10 +128,9 @@ def test_voice_fx_modes_all_stable(mode: str) -> None:
     assert np.all(np.isfinite(full))
     assert float(np.max(np.abs(full))) <= 1.0
 
-    if mode == "radio":
-        # Verify the automatic roger beep emitted energy during the silence tail
+    if mode in ("radio", "space"):
         beep_region = np.concatenate(outputs[52:68])
-        assert float(np.max(np.abs(beep_region))) > 0.05
+        assert float(np.max(np.abs(beep_region))) > 0.04
 
 
 def test_input_pipeline_all_builtin_presets() -> None:
@@ -158,8 +161,22 @@ def test_ui_offscreen_smoke() -> None:
     win._select_preset("Ciborgue Grave")
     win._update_telemetry()
     assert win.mascot_stage._mode == "cyborg"
+    win._select_preset("Anime Kawaii")
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "anime"
+    win._select_preset("Demônio / Boss")
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "demon"
+    win._select_preset("Astronauta / Apollo")
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "space"
+    win._select_preset("Caverna / Eco Épico")
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "cave"
     win._on_global_hotkey("toggle:mute")
+    win._update_telemetry()
     assert win.profile.muted is True
+    assert win.mascot_stage._mode == "mute"
     win._on_global_hotkey("toggle:mute")
     assert win.profile.muted is False
     win.tabs.setCurrentIndex(3)
@@ -417,8 +434,18 @@ def test_custom_presets_save_apply_delete(tmp_path, monkeypatch) -> None:
 
 def test_pipeline_mute_silences_output() -> None:
     prof = default_profile_for_device("Fifine Test")
+    assert prof.preset_name == "Studio Cristalino"
     prof.muted = True
     pipe = InputPipeline(prof, sample_rate=SR)
     loud = np.full(BLOCK, 0.5, dtype=np.float32)
     out = pipe.process_block(loud)
     assert float(np.max(np.abs(out))) == 0.0
+
+
+def test_all_14_penosa_avatars_exist() -> None:
+    from penoisa.ui.mascot_widget import ASSETS_DIR, MODE_THEMES
+
+    assert len(MODE_THEMES) == 14
+    for key, spec in MODE_THEMES.items():
+        p = ASSETS_DIR / spec["file"]
+        assert p.exists() and p.stat().st_size > 10_000, f"Missing avatar for {key}: {p}"

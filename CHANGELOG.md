@@ -3,6 +3,20 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-08
+
+### Added
+- **4 new Voice FX presets on the Soundboard (now 12 pads, 3×4 grid):**
+  - 🌸 **Anime Kawaii** (`+6.5 st` pitch shift + bright airy female-formant sculpting + subtle shimmer chorus)
+  - 😈 **Demônio / Boss** (`-6.5 st` main + `-11.5 st` sub-octave layer + dark saturation + cavern resonance)
+  - 🚀 **Astronauta / Apollo** (NASA communications bandpass + helmet micro-reverb + automatic **2475 Hz Quindar Tone** beep)
+  - 🎤 **Caverna / Eco Épico** (multi-tap 145/285/430 ms canyon echo with progressive lowpass damping)
+- **Dedicated Penosa avatar for every single Soundboard profile + Mute (14 total avatars):** including custom Nano Banana renders for **Mute** (zipped beak + red X eyes), **Anime Kawaii** (pink bow + sakura petals), **Demônio Boss** (flaming horns), **Astronauta Apollo** (glass space helmet + Saturn), and **Caverna** (bioluminescent crystals), plus dedicated neon variations for Podcast, Eco, Robot, Megaphone, and Raw Bypass.
+- Expanded global hotkeys to `Ctrl+Alt+1..8` + `Ctrl+Alt+B` (Bypass) + `Ctrl+Alt+M` (Mute).
+
+### Changed
+- Enforced **`Studio Cristalino`** as the strict default preset across all microphones (including Fifine and Webcams).
+
 ## [0.5.0] - 2026-12-08
 
 ### Added
