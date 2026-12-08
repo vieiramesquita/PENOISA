@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.3.1-00d4ff?style=for-the-badge" alt="Version 0.3.1" />
+  <img src="https://img.shields.io/badge/version-0.4.0-00d4ff?style=for-the-badge" alt="Version 0.4.0" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
@@ -38,6 +38,7 @@ A **Penosa** — nossa galinha acústica futurista com crista de equalizador hol
 - **Calibração Acústica por Periférico (3s):**
   - Perfis individuais salvos automaticamente por microfone em `~/.penoisa/profiles/`.
   - Aprende o piso de ruído estacionário da sala e cria *notch filters* cirúrgicos para zumbidos tonais (60 Hz, 120 Hz, 180 Hz, ventoinha, coil whine USB).
+- **Auto-Distância ("Modo Cadeira Deitada"):** Auto-Leveler guiado por fala (congela no silêncio — zero *noise pumping*) + restauração dinâmica de proximidade (devolve corpo vocal em 150 Hz, corta som de quarto em 480 Hz e realça clareza em 3.2 kHz quando você afasta do microfone).
 - **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate com histerese (5 dB) + hold time (160 ms), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
 - **Voice FX em Tempo Real:** `Studio Broadcast`, `Rádio / Walkie-Talkie` (bandpass + saturação + estática + **Roger Beep automático**), `Robô / Androide`, `Ciborgue Grave` (Pitch Shifter Dual-Tap real-time sem priming mudo + Ring Mod), `Megafone` e `Telefone`.
 - **Pipeline de Saída Estéreo (Música Eletrônica, Jogos e Calls):**

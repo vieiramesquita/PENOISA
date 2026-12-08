@@ -322,3 +322,37 @@ def test_aec_cancels_speaker_bleed_and_preserves_near_end() -> None:
         ]
     )
     assert float(np.sqrt(np.mean(voice_out[BLOCK * 5 :] ** 2))) > 0.12
+
+
+def test_distance_compensator_reclined_chair_boost_and_no_silence_pumping() -> None:
+    from penoisa.dsp.distance import DistanceCompensator
+
+    dc = DistanceCompensator(sample_rate=SR)
+    cfg = VoiceChainSettings(
+        distance_comp_enabled=True,
+        distance_target_db=-18.0,
+        distance_max_boost_db=14.0,
+        distance_proximity_restore=0.8,
+        gate_threshold_db=-50.0,
+    )
+
+    # 1. Simulate quiet distant/reclined voice (-32 dBFS, thin lows + stronger mids)
+    t = np.arange(BLOCK * 120, dtype=np.float32) / SR
+    far_voice = (0.015 * np.sin(2 * np.pi * 160.0 * t) + 0.032 * np.sin(2 * np.pi * 520.0 * t)).astype(np.float32)
+    far_outs = [dc.process(far_voice[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(120)]
+    far_tail = np.concatenate(far_outs[80:])
+    in_db = 20.0 * np.log10(float(np.sqrt(np.mean(far_voice[BLOCK * 80 :] ** 2))) + 1e-9)
+    out_db = 20.0 * np.log10(float(np.sqrt(np.mean(far_tail**2))) + 1e-9)
+
+    # Should lift distant voice by > +7 dB toward target loudness and detect "Longe"/"Médio"
+    assert out_db - in_db > 7.0, f"Expected >7 dB distant boost, got {out_db - in_db:.1f} dB"
+    assert dc.distance_score >= 0.45
+    assert dc.distance_label in ("Médio", "Longe")
+
+    # 2. Switch to quiet room silence (-65 dBFS) -> gain must NOT pump up!
+    gain_before_silence = dc.applied_gain_db
+    rng = np.random.default_rng(11)
+    quiet = rng.normal(0.0, 0.0005, size=BLOCK * 60).astype(np.float32)
+    for i in range(60):
+        dc.process(quiet[i * BLOCK : (i + 1) * BLOCK], cfg)
+    assert dc.applied_gain_db <= gain_before_silence + 0.1, "Gain pumped up during silence!"

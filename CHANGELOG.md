@@ -3,6 +3,17 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- **Adaptive Distance / Reclined-Chair Compensator ("Modo Cadeira Deitada")** (`penoisa/dsp/distance.py`):
+  - **Speech-Gated Auto-Leveler (post-DeepFilterNet3):** smoothly brings quiet/distant speech up to target loudness (`-18 dBFS`, up to `+14 dB` boost) while freezing gain during silence (zero noise pumping).
+  - **Dynamic Proximity & Room-Distance EQ:** estimates speaker distance continuously from required gain + low/mid proximity ratio, automatically restoring cardioid warmth (`150 Hz`), trimming distant room boxiness (`480 Hz`), lifting consonant clarity (`3.2 kHz`), and tightening reverberant tails.
+  - **Live UI telemetry & Penosa reaction:** added `Dist: Perto / Médio / Longe (+X dB)` pill, max boost & proximity restore sliders, and Penosa's `"🪑 Cadeira deitada!"` reaction.
+
+### Performance
+- Replaced per-band boolean-masking spectrum analyzer with a precomputed matrix-projection FFT analyzer (`_FastSpectrumAnalyzer`), noticeably cutting overall per-block DSP latency even with Distance Compensation enabled.
+
 ## [0.3.1] - 2026-12-08
 
 ### Changed

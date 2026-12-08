@@ -369,9 +369,11 @@ class PenoisaMainWindow(QMainWindow):
         self.pill_nr.setObjectName("MetricPill")
         self.pill_aec = QLabel("AEC: STANDBY")
         self.pill_aec.setObjectName("MetricPill")
+        self.pill_dist = QLabel("Dist: Perto")
+        self.pill_dist.setObjectName("MetricPill")
         self.pill_gate = QLabel("Gate: OPEN")
         self.pill_gate.setObjectName("MetricPill")
-        for pill in (self.pill_latency, self.pill_dsp, self.pill_nr, self.pill_aec, self.pill_gate):
+        for pill in (self.pill_latency, self.pill_dsp, self.pill_nr, self.pill_aec, self.pill_dist, self.pill_gate):
             v_top.addWidget(pill)
         v_layout.addLayout(v_top)
 
@@ -497,9 +499,17 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_comp.toggled.connect(
             lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "compressor_enabled", v))
         )
+        self.chk_dist = QCheckBox("🪑 Auto-Distância / Cadeira Deitada")
+        self.chk_dist.setToolTip(
+            "Compensa automaticamente volume, corpo vocal (proximidade) e som de sala quando você afasta do microfone"
+        )
+        self.chk_dist.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "distance_comp_enabled", v))
+        )
         toggles.addWidget(self.chk_vc_enabled)
         toggles.addWidget(self.chk_gate)
         toggles.addWidget(self.chk_comp)
+        toggles.addWidget(self.chk_dist)
         toggles.addStretch(1)
         lay.addLayout(toggles)
 
@@ -545,9 +555,17 @@ class PenoisaMainWindow(QMainWindow):
             "Limiter Ceiling", -6.0, -0.1, 0.1, "{:.1f} dB",
             lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "limiter_ceiling_db", v)),
         )
+        self.sld_dist_boost = _LabeledSlider(
+            "Auto-Distância Boost Máx", 0.0, 20.0, 1.0, "+{:.0f} dB",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "distance_max_boost_db", v)),
+        )
+        self.sld_dist_prox = _LabeledSlider(
+            "Restaurar Proximidade", 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.voice_chain, "distance_proximity_restore", v)),
+        )
 
-        left_sliders = (self.sld_hpf, self.sld_low, self.sld_mid, self.sld_high, self.sld_deess)
-        right_sliders = (self.sld_gate_th, self.sld_comp_th, self.sld_comp_ratio, self.sld_makeup, self.sld_limiter)
+        left_sliders = (self.sld_hpf, self.sld_low, self.sld_mid, self.sld_high, self.sld_deess, self.sld_dist_boost)
+        right_sliders = (self.sld_gate_th, self.sld_comp_th, self.sld_comp_ratio, self.sld_makeup, self.sld_limiter, self.sld_dist_prox)
         for i, s in enumerate(left_sliders):
             grid.addWidget(s, i, 0)
         for i, s in enumerate(right_sliders):
@@ -900,6 +918,7 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_vc_enabled.setChecked(vc.enabled)
         self.chk_gate.setChecked(vc.gate_enabled)
         self.chk_comp.setChecked(vc.compressor_enabled)
+        self.chk_dist.setChecked(vc.distance_comp_enabled)
         self.sld_hpf.set_value(vc.hpf_hz)
         self.sld_low.set_value(vc.low_gain_db)
         self.sld_mid.set_value(vc.mid_gain_db)
@@ -910,6 +929,8 @@ class PenoisaMainWindow(QMainWindow):
         self.sld_comp_ratio.set_value(vc.comp_ratio)
         self.sld_makeup.set_value(vc.makeup_gain_db)
         self.sld_limiter.set_value(vc.limiter_ceiling_db)
+        self.sld_dist_boost.set_value(vc.distance_max_boost_db)
+        self.sld_dist_prox.set_value(vc.distance_proximity_restore)
 
         # Voice FX tab
         fx = p.voice_fx
@@ -1317,6 +1338,12 @@ class PenoisaMainWindow(QMainWindow):
 
         if self.profile.denoiser.aec_enabled and m.aec_far_active and m.aec_erle_db >= 2.0:
             return "studio", m.output_rms_db, True, f"🛡 Eco bicado pra fora (-{m.aec_erle_db:.0f} dB)!"
+        if (
+            self.profile.voice_chain.distance_comp_enabled
+            and m.distance_score >= 0.48
+            and m.output_rms_db > -38.0
+        ):
+            return "studio", m.output_rms_db, True, f"🪑 Cadeira deitada! (+{m.distance_gain_db:.1f} dB + corpo)"
         if m.output_rms_db > -38.0:
             return "studio", m.output_rms_db, True, "🐔 Voz cristalina em 48 kHz!"
         return "studio", m.output_rms_db, True, "✨ Penas alinhadas, ruído zero!"
@@ -1356,6 +1383,11 @@ class PenoisaMainWindow(QMainWindow):
                 self.pill_aec.setText("AEC: ON")
         else:
             self.pill_aec.setText("AEC: OFF")
+
+        if self.profile.voice_chain.distance_comp_enabled and not self.profile.bypass:
+            self.pill_dist.setText(f"Dist: {m.distance_label} ({m.distance_gain_db:+.1f} dB)")
+        else:
+            self.pill_dist.setText("Dist: OFF")
         if self.profile.bypass:
             self.pill_gate.setText("BYPASS")
             self.pill_gate.setStyleSheet(

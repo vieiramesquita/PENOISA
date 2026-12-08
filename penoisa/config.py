@@ -61,6 +61,11 @@ class VoiceChainSettings(BaseModel):
     comp_ratio: float = Field(default=3.0, ge=1.0, le=12.0)
     makeup_gain_db: float = Field(default=3.5, ge=-12.0, le=18.0)
     limiter_ceiling_db: float = Field(default=-1.0, ge=-6.0, le=-0.1)
+    # Adaptive Distance / Reclined-Chair Compensator
+    distance_comp_enabled: bool = True
+    distance_target_db: float = Field(default=-18.0, ge=-28.0, le=-10.0)
+    distance_max_boost_db: float = Field(default=14.0, ge=0.0, le=20.0)
+    distance_proximity_restore: float = Field(default=0.75, ge=0.0, le=1.0)
 
 
 class VoiceFXSettings(BaseModel):
