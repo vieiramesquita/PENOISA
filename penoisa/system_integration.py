@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from penoisa.paths import get_assets_dir, is_frozen
 from penoisa.platform_info import is_linux, is_windows
 
 try:
@@ -29,7 +30,7 @@ def _project_root() -> Path:
 
 
 def _icon_path() -> Path:
-    return Path(__file__).resolve().parent / "assets" / "app_icon.ico"
+    return get_assets_dir() / "app_icon.ico"
 
 
 def is_autostart_enabled() -> bool:
@@ -51,8 +52,11 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE) as key:
                 if enabled:
-                    pyw = _windows_pythonw_path()
-                    cmd = f'"{pyw}" -m penoisa --minimized'
+                    if is_frozen():
+                        cmd = f'"{sys.executable}" --minimized'
+                    else:
+                        pyw = _windows_pythonw_path()
+                        cmd = f'"{pyw}" -m penoisa --minimized'
                     winreg.SetValueEx(key, RUN_VALUE_NAME, 0, winreg.REG_SZ, cmd)
                     return True, "PENOISA configurado para iniciar minimizado com o Windows."
                 else:
@@ -96,15 +100,21 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
 def create_desktop_shortcut() -> tuple[bool, str]:
     """Create a silent Desktop shortcut with the official Penosa icon."""
     if is_windows():
-        pyw = _windows_pythonw_path()
+        if is_frozen():
+            target = Path(sys.executable)
+            args = ""
+            workdir = target.parent
+        else:
+            target = _windows_pythonw_path()
+            args = "-m penoisa"
+            workdir = _project_root()
         ico = _icon_path()
-        workdir = _project_root()
         ps_script = (
             "$ws = New-Object -ComObject WScript.Shell; "
             "$desk = [Environment]::GetFolderPath('Desktop'); "
             "$sc = $ws.CreateShortcut((Join-Path $desk 'PENOISA.lnk')); "
-            f"$sc.TargetPath = '{str(pyw)}'; "
-            "$sc.Arguments = '-m penoisa'; "
+            f"$sc.TargetPath = '{str(target)}'; "
+            f"$sc.Arguments = '{args}'; "
             f"$sc.WorkingDirectory = '{str(workdir)}'; "
             "$sc.Description = 'PENOISA - Personal Noise Filtering & Audio Improvement'; "
             + (f"$sc.IconLocation = '{str(ico)}'; " if ico.exists() else "")

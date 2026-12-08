@@ -3,6 +3,14 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.6.1] - 2026-12-08
+
+### Added
+- **Standalone Windows Executables (`.exe`) — zero Python or `uv` required!**
+  - Added frozen-mode path resolver (`penoisa/paths.py`) and updated autostart/desktop-shortcut creation (`penoisa/system_integration.py`) to point directly to `PENOISA.exe`.
+  - Added lean PyInstaller spec (`penoisa.spec`, ~109 MB excluding unused QtWebEngine/matplotlib/av) + local build script (`scripts/build_windows.ps1`).
+  - Added automated **GitHub Actions Release workflow** (`.github/workflows/release.yml`) that builds and publishes both `PENOISA-vX.Y.Z-Windows-x64.zip` (fast-launch folder) and `PENOISA-vX.Y.Z-Portable.exe` (single-file portable) directly to GitHub Releases on every `v*` tag.
+
 ## [0.6.0] - 2026-12-08
 
 ### Added

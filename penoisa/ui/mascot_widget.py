@@ -19,7 +19,9 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+from penoisa.paths import get_assets_dir
+
+ASSETS_DIR = get_assets_dir()
 
 MODE_THEMES: dict[str, dict[str, str]] = {
     "studio": {

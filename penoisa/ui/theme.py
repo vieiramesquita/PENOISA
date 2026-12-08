@@ -7,7 +7,9 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap
 
-ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+from penoisa.paths import get_assets_dir
+
+ASSETS_DIR = get_assets_dir()
 
 
 DARK_STUDIO_QSS = """
