@@ -1,23 +1,50 @@
-# PENOISA — Personal Noise Filtering & Audio Improvement
+<p align="center">
+  <img src="penoisa/assets/mascot_studio.png" width="220" alt="Peno — Mascote oficial do PENOISA" />
+</p>
 
-Software pessoal multiplataforma (**Windows WASAPI**, **Linux PipeWire/PulseAudio** e **WSL2/WSLg**) de filtragem de ruído estado-da-arte (48 kHz nativo, leve em CPU, zero VRAM), calibração acústica por microfone, modulação criativa de voz e melhoria estéreo de saída em tempo real.
+<h1 align="center">PENOISA — Personal Noise Filtering & Audio Improvement</h1>
+
+<p align="center">
+  <b>Filtragem de ruído SOTA em 48 kHz (leve em CPU, zero VRAM) • Calibração acústica por periférico • AEC Anti-Vazamento • Voice FX • Saída Estéreo</b>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-0.3.0-00d4ff?style=for-the-badge" alt="Version 0.3.0" />
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
+  <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
+</p>
+
+---
+
+## Conheça o Peno (Interface Reativa ao Vivo)
+
+O **Peno** reage a 30 FPS ao volume da sua voz/música, ao bloqueio de eco (AEC) e troca automaticamente de visual e paleta neon conforme o modo ativo:
+
+| ✨ Studio Cristalino | 📻 Rádio / Walkie-Talkie | 👾 Robô / Ciborgue Grave | 🔊 Música Eletrônica |
+| :---: | :---: | :---: | :---: |
+| <img src="penoisa/assets/mascot_studio.png" width="170" /> | <img src="penoisa/assets/mascot_radio.png" width="170" /> | <img src="penoisa/assets/mascot_cyborg.png" width="170" /> | <img src="penoisa/assets/mascot_edm.png" width="170" /> |
+
+---
 
 ## Recursos
 
-- **Supressão de Ruído SOTA Leve (48 kHz nativo):**
-  - **DeepFilterNet 3** via ONNX Runtime em CPU (~1.36 ms por bloco de 10 ms com cadeia vocal completa no Ryzen 7 5700X, 0 MB VRAM).
+- **Supressão de Ruído SOTA Leve (48 kHz nativo, ~1.6 ms por bloco de 10 ms em CPU):**
+  - **DeepFilterNet 3** via ONNX Runtime em CPU (0 MB de VRAM, sem "abafar" a voz como modelos de 16 kHz).
   - **RNNoise** (ultra-leve com VAD neural integrado).
   - **Spectral Gate Adaptativo** (zero-ML) + **Pré-limpeza Espectral** da sala.
+- **Cancelamento de Eco Acústico (AEC) Anti-Vazamento:**
+  - Captura a referência dos alto-falantes/fone via **Windows WASAPI Loopback** (`pyaudiowpatch`) sem cabos extras e aplica filtro adaptativo **Partitioned FDAF NLMS** + Supressor de Eco Residual com *Double-Talk Detector* — impedindo que outras pessoas no Discord se ouçam pelo seu microfone.
 - **Calibração Acústica por Periférico (3s):**
-  - Perfis individuais salvos por microfone em `~/.penoisa/profiles/`.
-  - Aprende piso de ruído estacionário + cria *notch filters* automáticos para zumbidos tonais (60 Hz, 120 Hz, 180 Hz, ventoinha, coil whine USB).
-- **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate suave (assistido por VAD), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
-- **Voice FX em Tempo Real:** `Studio Broadcast`, `Rádio / Walkie-Talkie` (bandpass + saturação + estática + **Roger Beep automático**), `Robô / Androide`, `Ciborgue Grave` (Pitch Shift + Ring Mod), `Megafone` e `Telefone`.
+  - Perfis individuais salvos automaticamente por microfone em `~/.penoisa/profiles/`.
+  - Aprende o piso de ruído estacionário da sala e cria *notch filters* cirúrgicos para zumbidos tonais (60 Hz, 120 Hz, 180 Hz, ventoinha, coil whine USB).
+- **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate com histerese (5 dB) + hold time (160 ms), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
+- **Voice FX em Tempo Real:** `Studio Broadcast`, `Rádio / Walkie-Talkie` (bandpass + saturação + estática + **Roger Beep automático**), `Robô / Androide`, `Ciborgue Grave` (Pitch Shifter Dual-Tap real-time sem priming mudo + Ring Mod), `Megafone` e `Telefone`.
 - **Pipeline de Saída Estéreo (Música Eletrônica, Jogos e Calls):**
-  - **Sub-Bass Psicoacústico** (harmônicas controladas 95–310 Hz), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, EQ 5 bandas estéreo, Bus Punch Compressor e True-Peak Limiter.
+  - **Sub-Bass Psicoacústico** (harmônicas 95–310 Hz), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, EQ 5 bandas estéreo, Bus Punch Compressor e True-Peak Limiter.
 - **Integração Multiplataforma (Discord / OBS / Meet):**
-  - **Windows:** diagnóstico automático do VB-Audio Virtual Cable (detecta `CABLE Output` desabilitado e mismatch de 48 kHz) + WASAPI Shared Mode.
-  - **Linux (PipeWire / PulseAudio) e WSL2 (WSLg):** criação automática em 1 clique de **`PENOISA_Virtual_Mic`** e **`PENOISA_Music_Enhancer`** via `pactl` (zero drivers de terceiros!).
+  - **Windows:** diagnóstico automático do VB-Audio Virtual Cable (`CABLE Output`, 48 kHz) + WASAPI Shared Mode.
+  - **Linux (PipeWire / PulseAudio) e WSL2 (WSLg):** criação automática em 1 clique de **`PENOISA_Virtual_Mic`** e **`PENOISA_Music_Enhancer`** via `pactl`.
 
 ---
 
@@ -44,16 +71,20 @@ uv run penoisa --setup-linux-virtual   # Cria PENOISA_Virtual_Mic + PENOISA_Musi
 uv run penoisa --diagnose
 uv run penoisa
 
-# Em WSL2 compartilhando o diretório do Windows (venv isolado em ~/.penoisa-venv):
+# Em WSL2 compartilhando diretório Windows (venv isolado em ~/.penoisa-venv):
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa --diagnose
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa --setup-linux-virtual
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa
 ```
-
-> **Dica WSL2 vs Windows:** No WSL2/WSLg, o PENOISA cria e usa dispositivos no PulseServer do WSLg (`RDPSource`/`RDPSink`) — ideal para apps Linux rodando no WSLg. Se o Discord estiver rodando no Windows, execute o PENOISA no Windows nativo para acessar o microfone USB e o VB-Cable com latência mínima WASAPI.
 
 ## Testes Automatizados
 
 ```powershell
 uv run pytest -v
 ```
+
+---
+
+## Autoria
+
+Desenvolvido em parceria por **Vinícius Vieira Mesquita** ([@vieiramesquita](https://github.com/vieiramesquita)) & **Antigravity (Google DeepMind)** — projeto pessoal de engenharia de áudio em tempo real.
