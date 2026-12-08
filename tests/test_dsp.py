@@ -148,7 +148,7 @@ def test_ui_offscreen_smoke() -> None:
     from penoisa.ui.main_window import PenoisaMainWindow
 
     app = QApplication.instance() or QApplication([])
-    win = PenoisaMainWindow()
+    win = PenoisaMainWindow(allow_autostart_engine=False)
     assert win.cmb_input.count() >= 1
     assert win.cmb_output.count() >= 1
     win._select_preset("Rádio / Walkie-Talkie")
@@ -158,11 +158,16 @@ def test_ui_offscreen_smoke() -> None:
     win._select_preset("Ciborgue Grave")
     win._update_telemetry()
     assert win.mascot_stage._mode == "cyborg"
+    win._on_global_hotkey("toggle:mute")
+    assert win.profile.muted is True
+    win._on_global_hotkey("toggle:mute")
+    assert win.profile.muted is False
     win.tabs.setCurrentIndex(3)
     win._update_telemetry()
     assert win.mascot_stage._mode == "edm"
     win._select_output_preset("Eletrônica / Club Punch")
     assert win.output_profile.psycho_bass > 0.4
+    win._hotkeys.unregister_all(app)
     win.engine.stop()
     win.output_engine.stop()
     win.tray.hide()
@@ -356,3 +361,64 @@ def test_distance_compensator_reclined_chair_boost_and_no_silence_pumping() -> N
     for i in range(60):
         dc.process(quiet[i * BLOCK : (i + 1) * BLOCK], cfg)
     assert dc.applied_gain_db <= gain_before_silence + 0.1, "Gain pumped up during silence!"
+
+
+def test_autoeq_parser_and_stereo_processing() -> None:
+    from penoisa.dsp.autoeq import BUILTIN_AUTOEQ_CURVES, AutoEQProcessor, parse_autoeq_text
+
+    sample_txt = """
+    Preamp: -4.6 dB
+    Filter 1: ON LSC Fc 105 Hz Gain 3.5 dB Q 0.71
+    Filter 2: ON PK Fc 250 Hz Gain -2.8 dB Q 1.20
+    Filter 3: ON PK Fc 3200 Hz Gain 4.1 dB Q 2.10
+    Filter 4: ON HSC Fc 10000 Hz Gain 1.8 dB Q 0.71
+    """
+    curve = parse_autoeq_text(sample_txt, name="TestHeadphone")
+    assert curve.name == "TestHeadphone"
+    assert abs(curve.preamp_db - (-4.6)) < 1e-6
+    assert len(curve.bands) == 4
+
+    proc = AutoEQProcessor(sample_rate=SR)
+    proc.set_curve(curve)
+    rng = np.random.default_rng(5)
+    stereo = rng.normal(0.0, 0.1, size=(BLOCK, 2)).astype(np.float64)
+    y = proc.process(stereo)
+    assert y.shape == (BLOCK, 2)
+    assert np.all(np.isfinite(y))
+
+    # Also test OutputPipeline with a built-in AutoEQ curve
+    op = OutputProfile(autoeq_name="HyperX Cloud II / Alpha (Harman)")
+    assert op.autoeq_name in BUILTIN_AUTOEQ_CURVES
+    pipe = OutputPipeline(op, sample_rate=SR)
+    out = pipe.process_block(stereo.astype(np.float32))
+    assert out.shape == (BLOCK, 2)
+    assert np.all(np.isfinite(out))
+
+
+def test_custom_presets_save_apply_delete(tmp_path, monkeypatch) -> None:
+    from penoisa import config as cfg_mod
+
+    monkeypatch.setattr(cfg_mod, "CUSTOM_PRESETS_FILE", tmp_path / "custom_presets.json")
+    prof = default_profile_for_device("Fifine Test")
+    prof.voice_fx.mode = "radio"
+    prof.voice_fx.radio_static = 0.33
+
+    cfg_mod.save_profile_as_custom_preset(prof, "Meu Radio Custom")
+    assert "Meu Radio Custom" in cfg_mod.load_custom_presets()
+
+    fresh = default_profile_for_device("Fifine Test")
+    cfg_mod.apply_preset(fresh, "Meu Radio Custom")
+    assert fresh.voice_fx.mode == "radio"
+    assert abs(fresh.voice_fx.radio_static - 0.33) < 1e-6
+
+    cfg_mod.delete_custom_preset("Meu Radio Custom")
+    assert "Meu Radio Custom" not in cfg_mod.load_custom_presets()
+
+
+def test_pipeline_mute_silences_output() -> None:
+    prof = default_profile_for_device("Fifine Test")
+    prof.muted = True
+    pipe = InputPipeline(prof, sample_rate=SR)
+    loud = np.full(BLOCK, 0.5, dtype=np.float32)
+    out = pipe.process_block(loud)
+    assert float(np.max(np.abs(out))) == 0.0

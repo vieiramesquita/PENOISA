@@ -3,6 +3,16 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-08
+
+### Added
+- **Global Keyboard Hotkeys (`penoisa/ui/hotkeys.py`):** native Win32 `RegisterHotKey` support (works inside games and Discord without Alt+Tab, zero keylogger overhead): `Ctrl+Alt+1..5` for presets, `Ctrl+Alt+B` for A/B Bypass, and `Ctrl+Alt+M` for instant Mic Mute.
+- **Daily-Driver OS Integration (`penoisa/system_integration.py`, `scripts/PENOISA_Silent.vbs`):** auto-start engine on launch, start minimized on Windows/Linux login (`--minimized`), 1-click Desktop shortcut creation with the official Penosa icon, and silent `.vbs` launcher (zero terminal window).
+- **Quick 5-Second Voice Test Recorder (`⏺ Testar 5s`):** records 5 s of the final processed signal (post-AEC, DeepFilterNet3, Auto-Distance, Voice FX) and replays it on your headphones so you hear exactly what your friends hear on Discord.
+- **Hot-Plug & Sleep/Wake Auto-Reconnect:** 2-second watchdog detects stalled/disconnected USB microphones and automatically refreshes devices and reconnects the engine.
+- **User Custom Presets (Save / Delete / Export / Import JSON)** stored in `~/.penoisa/custom_presets.json`.
+- **Headphone & Speaker AutoEQ (`penoisa/dsp/autoeq.py`):** 8 built-in Harman-inspired corrective curves plus full `.txt` importer for standard AutoEQ.app / Equalizer APO `ParametricEQ.txt` files.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

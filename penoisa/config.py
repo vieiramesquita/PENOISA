@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 CONFIG_DIR = Path.home() / ".penoisa"
 PROFILES_DIR = CONFIG_DIR / "profiles"
 APP_STATE_FILE = CONFIG_DIR / "state.json"
+CUSTOM_PRESETS_FILE = CONFIG_DIR / "custom_presets.json"
 
 DenoiserBackend = Literal["deepfilternet3", "rnnoise", "spectral_gate", "off"]
 VoiceFXMode = Literal[
@@ -86,6 +87,7 @@ class PeripheralProfile(BaseModel):
     device_name: str
     preset_name: str = "Studio Cristalino"
     bypass: bool = False
+    muted: bool = False
     input_gain_db: float = Field(default=0.0, ge=-18.0, le=24.0)
     denoiser: DenoiserSettings = Field(default_factory=DenoiserSettings)
     voice_chain: VoiceChainSettings = Field(default_factory=VoiceChainSettings)
@@ -106,14 +108,18 @@ class AppState(BaseModel):
     sys_playback_device: str = ""
     sample_rate: int = 48000
     block_size: int = 480  # 10 ms at 48 kHz
+    auto_start_engine: bool = True
+    hotkeys_enabled: bool = True
     start_minimized: bool = False
 
 
 class OutputProfile(BaseModel):
-    """Stereo output enhancement settings (Electronic music, Gaming, Discord Calls)."""
+    """Stereo output enhancement settings (Electronic music, Gaming, Discord Calls, AutoEQ)."""
 
     preset_name: str = "Eletrônica / Club Punch"
     bypass: bool = False
+    autoeq_name: str = "Desligado (Flat)"
+    autoeq_custom_path: str = ""
     sub_db: float = Field(default=3.5, ge=-12.0, le=12.0)       # 60 Hz low shelf
     kick_db: float = Field(default=2.0, ge=-12.0, le=12.0)      # 115 Hz peaking
     mid_db: float = Field(default=-0.8, ge=-12.0, le=12.0)      # 1 kHz peaking
@@ -451,20 +457,70 @@ BUILTIN_PRESETS: dict[str, dict] = {
 }
 
 
+def load_custom_presets() -> dict[str, dict]:
+    ensure_config_dirs()
+    if CUSTOM_PRESETS_FILE.exists():
+        try:
+            data = json.loads(CUSTOM_PRESETS_FILE.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def save_custom_presets(presets: dict[str, dict]) -> Path:
+    ensure_config_dirs()
+    CUSTOM_PRESETS_FILE.write_text(json.dumps(presets, indent=2, ensure_ascii=False), encoding="utf-8")
+    return CUSTOM_PRESETS_FILE
+
+
+def save_profile_as_custom_preset(profile: PeripheralProfile, preset_name: str) -> dict[str, dict]:
+    """Snapshot current denoiser, voice_chain, and voice_fx into a reusable user preset."""
+    name = preset_name.strip()
+    if not name:
+        raise ValueError("Nome do preset não pode ser vazio.")
+    presets = load_custom_presets()
+    presets[name] = {
+        "denoiser": profile.denoiser.model_dump(),
+        "voice_chain": profile.voice_chain.model_dump(),
+        "voice_fx": profile.voice_fx.model_dump(),
+    }
+    save_custom_presets(presets)
+    return presets
+
+
+def delete_custom_preset(preset_name: str) -> dict[str, dict]:
+    presets = load_custom_presets()
+    if preset_name in presets:
+        del presets[preset_name]
+        save_custom_presets(presets)
+    return presets
+
+
+def all_presets() -> dict[str, dict]:
+    merged = dict(BUILTIN_PRESETS)
+    merged.update(load_custom_presets())
+    return merged
+
+
 def apply_preset(profile: PeripheralProfile, preset_name: str) -> PeripheralProfile:
-    """Apply a built-in preset while preserving the microphone's learned calibration."""
-    spec = BUILTIN_PRESETS.get(preset_name)
+    """Apply a built-in or user-custom preset while preserving the microphone's learned calibration."""
+    spec = all_presets().get(preset_name)
     if not spec:
         return profile
     profile.preset_name = preset_name
     profile.bypass = preset_name == "Cru (Bypass)"
     if "denoiser" in spec:
         for k, v in spec["denoiser"].items():
-            setattr(profile.denoiser, k, v)
+            if hasattr(profile.denoiser, k):
+                setattr(profile.denoiser, k, v)
     if "voice_chain" in spec:
         for k, v in spec["voice_chain"].items():
-            setattr(profile.voice_chain, k, v)
+            if hasattr(profile.voice_chain, k):
+                setattr(profile.voice_chain, k, v)
     if "voice_fx" in spec:
         for k, v in spec["voice_fx"].items():
-            setattr(profile.voice_fx, k, v)
+            if hasattr(profile.voice_fx, k):
+                setattr(profile.voice_fx, k, v)
     return profile

@@ -11,9 +11,11 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QMainWindow,
     QMenu,
@@ -57,14 +59,25 @@ from penoisa.config import (
     PeripheralProfile,
     apply_output_preset,
     apply_preset,
+    delete_custom_preset,
     load_app_state,
+    load_custom_presets,
     load_output_profile,
     load_profile,
     save_app_state,
+    save_custom_presets,
     save_output_profile,
     save_profile,
+    save_profile_as_custom_preset,
 )
+from penoisa.dsp.autoeq import BUILTIN_AUTOEQ_CURVES, parse_autoeq_file
 from penoisa.dsp.denoisers import DenoiserManager
+from penoisa.system_integration import (
+    create_desktop_shortcut,
+    is_autostart_enabled,
+    set_autostart,
+)
+from penoisa.ui.hotkeys import DEFAULT_HOTKEYS, GlobalHotkeyManager
 from penoisa.ui.mascot_widget import MascotStageWidget
 from penoisa.ui.meters import DualSpectrumWidget, LevelMeterBar
 from penoisa.ui.theme import DARK_STUDIO_QSS, create_app_icon
@@ -139,12 +152,14 @@ class _LabeledSlider(QWidget):
 
 class PenoisaMainWindow(QMainWindow):
     calibration_finished = Signal(object)
+    test_recording_finished = Signal()
+    test_playback_finished = Signal()
 
-    def __init__(self) -> None:
+    def __init__(self, allow_autostart_engine: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("PENOISA — Personal Noise Filtering & Audio Improvement")
-        self.setMinimumSize(1020, 760)
-        self.resize(1080, 820)
+        self.setMinimumSize(1020, 770)
+        self.resize(1100, 830)
         self.setStyleSheet(DARK_STUDIO_QSS)
         self.setWindowIcon(create_app_icon(active=True))
 
@@ -169,20 +184,38 @@ class PenoisaMainWindow(QMainWindow):
         self._out_preset_buttons: dict[str, QPushButton] = {}
         self._platform = detect_platform()
         self._integration_report = IntegrationReport()
+        self._hotkeys = GlobalHotkeyManager(on_action=self._on_global_hotkey)
         self._ui_syncing = False
         self._quitting = False
+        self._reconnecting = False
+        self._transient_mascot_ticks = 0
+        self._transient_mascot_msg = ""
 
         self.calibration_finished.connect(self._on_calibration_done)
+        self.test_recording_finished.connect(self._on_test_recording_done)
+        self.test_playback_finished.connect(self._on_test_playback_done)
 
         self._build_ui()
         self._setup_tray()
         self._refresh_devices(initial=True)
+        self._refresh_custom_presets_combo()
+        self._register_global_hotkeys()
 
         # 30 FPS telemetry timer
         self._timer = QTimer(self)
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._update_telemetry)
         self._timer.start()
+
+        # 2-second hot-plug / USB reconnect watchdog
+        self._watchdog = QTimer(self)
+        self._watchdog.setInterval(2000)
+        self._watchdog.timeout.connect(self._check_hotplug_reconnect)
+        self._watchdog.start()
+
+        # Optional automatic engine startup on launch (skipped in headless unit tests)
+        if allow_autostart_engine and self.app_state.auto_start_engine:
+            QTimer.singleShot(450, self._auto_start_if_ready)
 
     # ------------------------------------------------------------------ UI Construction
     def _build_ui(self) -> None:
@@ -209,16 +242,26 @@ class PenoisaMainWindow(QMainWindow):
         self.btn_discord.setToolTip("Diagnóstico de integração e guia de configuração para Discord, Meet e OBS")
         self.btn_discord.clicked.connect(self._show_discord_guide)
 
-        self.btn_monitor = QPushButton("🎧 Ouvir Minha Voz")
+        self.btn_test5s = QPushButton("⏺ Testar 5s")
+        self.btn_test5s.setToolTip("Grava 5 segundos da sua voz JÁ processada e toca no seu fone (como seus amigos te ouvem!)")
+        self.btn_test5s.clicked.connect(self._on_test5s_clicked)
+
+        self.btn_monitor = QPushButton("🎧 Monitor")
         self.btn_monitor.setObjectName("ToggleAccent")
         self.btn_monitor.setCheckable(True)
-        self.btn_monitor.setToolTip("Envia o áudio processado para o seu fone/caixa para testar efeitos e clareza")
+        self.btn_monitor.setToolTip("Envia o áudio processado ao vivo para o seu fone (mantenha desligado em calls no Discord)")
         self.btn_monitor.toggled.connect(self._on_monitor_toggled)
+
+        self.btn_mute = QPushButton("🔇 Mute")
+        self.btn_mute.setObjectName("BypassButton")
+        self.btn_mute.setCheckable(True)
+        self.btn_mute.setToolTip("Muta o microfone instantaneamente (atalho global: Ctrl+Alt+M)")
+        self.btn_mute.toggled.connect(self._on_mute_toggled)
 
         self.btn_bypass = QPushButton("A/B Bypass")
         self.btn_bypass.setObjectName("BypassButton")
         self.btn_bypass.setCheckable(True)
-        self.btn_bypass.setToolTip("Compara instantaneamente o áudio cru do microfone vs processado")
+        self.btn_bypass.setToolTip("Compara instantaneamente o áudio cru do microfone vs processado (Ctrl+Alt+B)")
         self.btn_bypass.toggled.connect(self._on_bypass_toggled)
 
         self.btn_power = QPushButton("▶ Iniciar Engine")
@@ -227,7 +270,9 @@ class PenoisaMainWindow(QMainWindow):
         self.btn_power.clicked.connect(self._toggle_engine)
 
         header.addWidget(self.btn_discord)
+        header.addWidget(self.btn_test5s)
         header.addWidget(self.btn_monitor)
+        header.addWidget(self.btn_mute)
         header.addWidget(self.btn_bypass)
         header.addWidget(self.btn_power)
         root.addLayout(header)
@@ -331,9 +376,27 @@ class PenoisaMainWindow(QMainWindow):
         p_outer = QVBoxLayout(preset_card)
         p_outer.setContentsMargins(12, 8, 12, 10)
         p_outer.setSpacing(6)
+        p_head = QHBoxLayout()
         p_lbl = QLabel("Soundboard de Presets (Perfil do Microfone Atual)")
         p_lbl.setObjectName("SectionTitle")
-        p_outer.addWidget(p_lbl)
+        p_head.addWidget(p_lbl)
+        p_head.addStretch(1)
+
+        self.cmb_custom_presets = QComboBox()
+        self.cmb_custom_presets.setMinimumWidth(155)
+        self.cmb_custom_presets.setToolTip("Seus presets personalizados salvos")
+        self.cmb_custom_presets.activated.connect(self._on_custom_preset_selected)
+        self.btn_save_preset = QPushButton("💾 + Salvar")
+        self.btn_save_preset.setToolTip("Salvar os ajustes atuais como um novo preset personalizado")
+        self.btn_save_preset.clicked.connect(self._on_save_custom_preset)
+        self.btn_del_preset = QPushButton("🗑")
+        self.btn_del_preset.setFixedWidth(34)
+        self.btn_del_preset.setToolTip("Remover o preset personalizado selecionado")
+        self.btn_del_preset.clicked.connect(self._on_delete_custom_preset)
+        p_head.addWidget(self.cmb_custom_presets)
+        p_head.addWidget(self.btn_save_preset)
+        p_head.addWidget(self.btn_del_preset)
+        p_outer.addLayout(p_head)
 
         p_grid = QGridLayout()
         p_grid.setSpacing(6)
@@ -396,8 +459,9 @@ class PenoisaMainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(self._build_denoise_tab(), "🛡 Denoise & AEC")
         self.tabs.addTab(self._build_voice_chain_tab(), "🎙 Cadeia Vocal")
-        self.tabs.addTab(self._build_voice_fx_tab(), "🤖 Voice FX (Rádio / Robô)")
-        self.tabs.addTab(self._build_output_tab(), "🔊 Saída & Música (Eletrônica)")
+        self.tabs.addTab(self._build_voice_fx_tab(), "🤖 Voice FX")
+        self.tabs.addTab(self._build_output_tab(), "🔊 Saída & AutoEQ")
+        self.tabs.addTab(self._build_system_tab(), "⚙ Sistema & Atalhos")
         root.addWidget(self.tabs, 1)
 
         # Footer tip
@@ -666,6 +730,21 @@ class PenoisaMainWindow(QMainWindow):
         top_row.addWidget(self.btn_out_power)
         lay.addLayout(top_row)
 
+        # AutoEQ Headphone / Speaker corrective curve selector
+        aeq_row = QHBoxLayout()
+        aeq_row.setSpacing(8)
+        aeq_row.addWidget(QLabel("🎧 AutoEQ do Fone / Caixa:"))
+        self.cmb_autoeq = QComboBox()
+        for cname in BUILTIN_AUTOEQ_CURVES.keys():
+            self.cmb_autoeq.addItem(cname, cname)
+        self.cmb_autoeq.currentIndexChanged.connect(self._on_autoeq_changed)
+        aeq_row.addWidget(self.cmb_autoeq, 1)
+        self.btn_import_autoeq = QPushButton("📂 Importar AutoEQ (.txt)")
+        self.btn_import_autoeq.setToolTip("Importa qualquer arquivo ParametricEQ.txt do AutoEQ.app ou Oratory1990")
+        self.btn_import_autoeq.clicked.connect(self._on_import_autoeq)
+        aeq_row.addWidget(self.btn_import_autoeq)
+        lay.addLayout(aeq_row)
+
         # Output presets strip
         p_row = QHBoxLayout()
         p_row.setSpacing(6)
@@ -741,6 +820,75 @@ class PenoisaMainWindow(QMainWindow):
         lay.addStretch(1)
         return w
 
+    def _build_system_tab(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(10)
+
+        s_lbl = QLabel("Uso Diário Sem Terminal & Inicialização")
+        s_lbl.setObjectName("SectionTitle")
+        lay.addWidget(s_lbl)
+
+        checks_row = QHBoxLayout()
+        self.chk_autostart_eng = QCheckBox("▶ Iniciar Engine automaticamente ao abrir o PENOISA")
+        self.chk_autostart_eng.setChecked(self.app_state.auto_start_engine)
+        self.chk_autostart_eng.toggled.connect(self._on_autostart_engine_toggled)
+
+        self.chk_os_startup = QCheckBox("🚀 Iniciar minimizado junto com o sistema operacional")
+        self.chk_os_startup.setChecked(is_autostart_enabled())
+        self.chk_os_startup.toggled.connect(self._on_os_startup_toggled)
+
+        checks_row.addWidget(self.chk_autostart_eng)
+        checks_row.addWidget(self.chk_os_startup)
+        checks_row.addStretch(1)
+        lay.addLayout(checks_row)
+
+        btn_row = QHBoxLayout()
+        btn_shortcut = QPushButton("🖥 Criar Atalho na Área de Trabalho (Ícone Penosa)")
+        btn_shortcut.clicked.connect(self._on_create_shortcut)
+        btn_export = QPushButton("📤 Exportar Presets Customizados")
+        btn_export.clicked.connect(self._on_export_presets)
+        btn_import = QPushButton("📥 Importar Presets Customizados")
+        btn_import.clicked.connect(self._on_import_presets)
+        btn_row.addWidget(btn_shortcut)
+        btn_row.addWidget(btn_export)
+        btn_row.addWidget(btn_import)
+        btn_row.addStretch(1)
+        lay.addLayout(btn_row)
+
+        hk_row = QHBoxLayout()
+        self.chk_hotkeys = QCheckBox("⌨ Ativar Hotkeys Globais (funciona dentro de jogos e Discord sem Alt+Tab)")
+        self.chk_hotkeys.setChecked(self.app_state.hotkeys_enabled)
+        self.chk_hotkeys.toggled.connect(self._on_hotkeys_toggled)
+        self.lbl_hk_status = QLabel("")
+        self.lbl_hk_status.setObjectName("HintLabel")
+        hk_row.addWidget(self.chk_hotkeys)
+        hk_row.addWidget(self.lbl_hk_status)
+        hk_row.addStretch(1)
+        lay.addLayout(hk_row)
+
+        hk_card = QFrame()
+        hk_card.setObjectName("Card")
+        hk_grid = QGridLayout(hk_card)
+        hk_grid.setContentsMargins(12, 8, 12, 8)
+        hk_grid.setHorizontalSpacing(22)
+        hk_grid.setVerticalSpacing(4)
+        for idx, hk in enumerate(DEFAULT_HOTKEYS):
+            lbl_k = QLabel(hk.label)
+            lbl_k.setStyleSheet('font-family: "Cascadia Code", Consolas, monospace; color: #00d4ff; font-weight: 700;')
+            act_pretty = (
+                hk.action.replace("preset:", "Preset → ")
+                .replace("toggle:bypass", "Toggle A/B Bypass")
+                .replace("toggle:mute", "Toggle Mute Microfone")
+            )
+            lbl_a = QLabel(act_pretty)
+            hk_grid.addWidget(lbl_k, idx % 4, (idx // 4) * 2)
+            hk_grid.addWidget(lbl_a, idx % 4, (idx // 4) * 2 + 1)
+        lay.addWidget(hk_card)
+        lay.addStretch(1)
+        return w
+
     # ------------------------------------------------------------------ System Tray
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(create_app_icon(active=False), self)
@@ -785,6 +933,7 @@ class PenoisaMainWindow(QMainWindow):
 
     def _quit_app(self) -> None:
         self._quitting = True
+        self._hotkeys.unregister_all(QApplication.instance())
         self.engine.stop()
         self.output_engine.stop()
         save_profile(self.profile)
@@ -795,6 +944,7 @@ class PenoisaMainWindow(QMainWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._quitting or not QSystemTrayIcon.isSystemTrayAvailable():
+            self._hotkeys.unregister_all(QApplication.instance())
             self.engine.stop()
             self.output_engine.stop()
             save_profile(self.profile)
@@ -892,6 +1042,8 @@ class PenoisaMainWindow(QMainWindow):
 
         self.btn_bypass.setChecked(p.bypass)
         self.act_tray_bypass.setChecked(p.bypass)
+        self.btn_mute.setChecked(p.muted)
+        self.btn_mute.setText("🔇 MUTADO" if p.muted else "🔇 Mute")
         self.btn_monitor.setChecked(self.app_state.monitor_enabled)
 
         # Highlight active preset button
@@ -1085,7 +1237,244 @@ class PenoisaMainWindow(QMainWindow):
         self.sld_out_comp.set_value(op.punch_comp)
         self.sld_out_gain.set_value(op.output_gain_db)
         self.chk_bass_mono.setChecked(op.bass_mono)
+        if op.autoeq_custom_path:
+            custom_label = f"📂 {op.autoeq_name}"
+            idx_c = self.cmb_autoeq.findData(op.autoeq_name)
+            if idx_c < 0:
+                self.cmb_autoeq.addItem(custom_label, op.autoeq_name)
+                idx_c = self.cmb_autoeq.count() - 1
+            self.cmb_autoeq.setCurrentIndex(idx_c)
+        else:
+            idx_a = self.cmb_autoeq.findData(op.autoeq_name)
+            if idx_a >= 0:
+                self.cmb_autoeq.setCurrentIndex(idx_a)
         self._ui_syncing = False
+
+    def _on_autoeq_changed(self) -> None:
+        if self._ui_syncing:
+            return
+        name = self.cmb_autoeq.currentData()
+        if not name:
+            return
+        self.output_profile.autoeq_name = name
+        if name in BUILTIN_AUTOEQ_CURVES:
+            self.output_profile.autoeq_custom_path = ""
+        self.output_engine.update_profile(self.output_profile)
+        save_output_profile(self.output_profile)
+
+    def _on_import_autoeq(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Importar arquivo AutoEQ (.txt)", "", "AutoEQ / Equalizer APO (*.txt);;Todos (*.*)"
+        )
+        if not path:
+            return
+        try:
+            curve = parse_autoeq_file(path)
+            if not curve.bands:
+                QMessageBox.warning(self, "AutoEQ", "Nenhuma banda paramétrica válida encontrada neste arquivo.")
+                return
+            self.output_profile.autoeq_name = curve.name
+            self.output_profile.autoeq_custom_path = path
+            self.output_engine.update_profile(self.output_profile)
+            save_output_profile(self.output_profile)
+            self._sync_output_ui()
+            QMessageBox.information(
+                self, "AutoEQ Importado", f"Curva '{curve.name}' carregada ({len(curve.bands)} bandas, preamp {curve.preamp_db:+.1f} dB)."
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "Erro AutoEQ", f"Falha ao ler arquivo AutoEQ:\n{exc}")
+
+    # ------------------------------------------------------------------ Custom Presets, Hotkeys, 5s Test, Auto-Reconnect
+    def _set_mascot_flash(self, msg: str, seconds: float = 3.0) -> None:
+        self._transient_mascot_msg = msg
+        self._transient_mascot_ticks = int(seconds * 30)
+
+    def _refresh_custom_presets_combo(self) -> None:
+        self._ui_syncing = True
+        self.cmb_custom_presets.clear()
+        customs = load_custom_presets()
+        self.cmb_custom_presets.addItem("⭐ Meus Presets...", "")
+        for name in sorted(customs.keys()):
+            self.cmb_custom_presets.addItem(f"⭐ {name}", name)
+        self._ui_syncing = False
+
+    def _on_custom_preset_selected(self) -> None:
+        if self._ui_syncing:
+            return
+        name = self.cmb_custom_presets.currentData()
+        if name:
+            self._select_preset(name)
+            self._set_mascot_flash(f"⭐ Preset '{name}' carregado!")
+
+    def _on_save_custom_preset(self) -> None:
+        name, ok = QInputDialog.getText(
+            self, "Salvar Preset Personalizado", "Nome do novo preset (ex: Fifine Noturno):"
+        )
+        if not ok or not name.strip():
+            return
+        clean = name.strip()
+        save_profile_as_custom_preset(self.profile, clean)
+        self.profile.preset_name = clean
+        save_profile(self.profile)
+        self._refresh_custom_presets_combo()
+        idx = self.cmb_custom_presets.findData(clean)
+        if idx >= 0:
+            self.cmb_custom_presets.setCurrentIndex(idx)
+        self._set_mascot_flash(f"💾 Preset '{clean}' salvo!")
+
+    def _on_delete_custom_preset(self) -> None:
+        name = self.cmb_custom_presets.currentData()
+        if not name:
+            QMessageBox.information(self, "Presets", "Selecione um preset personalizado no menu '⭐ Meus Presets...' para remover.")
+            return
+        delete_custom_preset(name)
+        self._refresh_custom_presets_combo()
+        self._set_mascot_flash(f"🗑 Preset '{name}' removido.")
+
+    def _on_export_presets(self) -> None:
+        customs = load_custom_presets()
+        if not customs:
+            QMessageBox.information(self, "Exportar", "Você ainda não salvou presets personalizados.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar Presets PENOISA", "penoisa_presets.json", "JSON (*.json)")
+        if path:
+            import json
+            from pathlib import Path
+            Path(path).write_text(json.dumps(customs, indent=2, ensure_ascii=False), encoding="utf-8")
+            QMessageBox.information(self, "Exportar", f"{len(customs)} preset(s) exportado(s) para:\n{path}")
+
+    def _on_import_presets(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Importar Presets PENOISA", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            import json
+            from pathlib import Path
+            incoming = json.loads(Path(path).read_text(encoding="utf-8"))
+            if not isinstance(incoming, dict):
+                raise ValueError("Formato JSON inválido.")
+            cur = load_custom_presets()
+            cur.update(incoming)
+            save_custom_presets(cur)
+            self._refresh_custom_presets_combo()
+            QMessageBox.information(self, "Importar", f"{len(incoming)} preset(s) importado(s) com sucesso!")
+        except Exception as exc:
+            QMessageBox.critical(self, "Erro ao importar", str(exc))
+
+    def _on_mute_toggled(self, checked: bool) -> None:
+        if self._ui_syncing:
+            return
+        self.profile.muted = checked
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+        self.btn_mute.setText("🔇 MUTADO" if checked else "🔇 Mute")
+
+    def _on_test5s_clicked(self) -> None:
+        if self.engine.is_recording_test:
+            return
+        if not self.engine.is_running:
+            self._start_engine()
+            if not self.engine.is_running:
+                return
+        self.btn_test5s.setEnabled(False)
+        self.btn_test5s.setText("⏺ Gravando 5s...")
+        self.engine.start_test_recording(
+            seconds=5.0,
+            on_complete=lambda _clip: self.test_recording_finished.emit(),
+        )
+
+    def _on_test_recording_done(self) -> None:
+        self.btn_test5s.setText("🔊 Reproduzindo...")
+        self._set_mascot_flash("🔊 Ouvindo exatamente como seus amigos te escutam!", seconds=5.0)
+        mon_dev = find_device_by_name(self.monitor_devices, self.cmb_monitor.currentData() or "")
+        ok = self.engine.play_test_recording(
+            monitor_dev=mon_dev,
+            on_done=lambda: self.test_playback_finished.emit(),
+        )
+        if not ok:
+            self._on_test_playback_done()
+
+    def _on_test_playback_done(self) -> None:
+        self.btn_test5s.setEnabled(True)
+        self.btn_test5s.setText("⏺ Testar 5s")
+
+    def _register_global_hotkeys(self) -> None:
+        app = QApplication.instance()
+        if app is None:
+            return
+        count = self._hotkeys.register_all(app, int(self.winId()), enabled=self.app_state.hotkeys_enabled)
+        if self._platform.os_name == "windows":
+            self.lbl_hk_status.setText(
+                f"✓ {count}/{len(DEFAULT_HOTKEYS)} atalhos ativos" if self.app_state.hotkeys_enabled else "Desativados"
+            )
+        else:
+            self.lbl_hk_status.setText("(Atalhos globais Win32 disponíveis no Windows; use atalhos do WM no Linux)")
+
+    def _on_global_hotkey(self, action: str) -> None:
+        if action.startswith("preset:"):
+            pname = action.split(":", 1)[1]
+            self._select_preset(pname)
+            self._set_mascot_flash(f"⌨ Atalho → {pname}!")
+        elif action == "toggle:bypass":
+            self.btn_bypass.toggle()
+            self._set_mascot_flash("⌨ A/B Bypass alternado!")
+        elif action == "toggle:mute":
+            self.btn_mute.toggle()
+            self._set_mascot_flash("🔇 Microfone MUTADO!" if self.profile.muted else "🎙 Microfone ATIVO!")
+
+    def _on_hotkeys_toggled(self, checked: bool) -> None:
+        self.app_state.hotkeys_enabled = checked
+        save_app_state(self.app_state)
+        self._register_global_hotkeys()
+
+    def _on_autostart_engine_toggled(self, checked: bool) -> None:
+        self.app_state.auto_start_engine = checked
+        save_app_state(self.app_state)
+
+    def _on_os_startup_toggled(self, checked: bool) -> None:
+        ok, msg = set_autostart(checked)
+        if not ok:
+            QMessageBox.warning(self, "Inicialização", msg)
+            self.chk_os_startup.blockSignals(True)
+            self.chk_os_startup.setChecked(is_autostart_enabled())
+            self.chk_os_startup.blockSignals(False)
+        else:
+            self._set_mascot_flash(f"🚀 {msg}")
+
+    def _on_create_shortcut(self) -> None:
+        ok, msg = create_desktop_shortcut()
+        if ok:
+            QMessageBox.information(self, "Atalho Criado", msg)
+        else:
+            QMessageBox.warning(self, "Atalho", msg)
+
+    def _auto_start_if_ready(self) -> None:
+        if not self.engine.is_running and self.input_devices and self.output_devices:
+            try:
+                self._start_engine()
+            except Exception:
+                pass
+
+    def _check_hotplug_reconnect(self) -> None:
+        if self._reconnecting or not self.engine.is_running:
+            return
+        if not self.engine.needs_reconnect(stall_timeout_sec=2.8):
+            return
+        self._reconnecting = True
+        try:
+            self.engine.stop()
+            self._refresh_devices(initial=False)
+            in_dev = find_device_by_name(self.input_devices, self.app_state.input_device) or pick_default_input(self.input_devices)
+            out_dev = find_device_by_name(self.output_devices, self.app_state.output_device) or pick_default_virtual_output(self.output_devices)
+            mon_dev = find_device_by_name(self.monitor_devices, self.app_state.monitor_device) or pick_default_monitor_output(self.monitor_devices)
+            if in_dev and out_dev:
+                self.engine.start(input_dev=in_dev, output_dev=out_dev, monitor_dev=mon_dev)
+                self._update_power_button(True)
+                self._set_mascot_flash("🔌 Microfone reconectado automaticamente!", seconds=4.0)
+        except Exception:
+            self._update_power_button(False)
+        finally:
+            self._reconnecting = False
 
     def _mutate_output_profile(self, fn: Callable[[OutputProfile], None]) -> None:
         if self._ui_syncing:
@@ -1308,6 +1697,19 @@ class PenoisaMainWindow(QMainWindow):
             else:
                 txt = f"🔊 Pronta p/ {self.output_profile.preset_name}!"
             return "edm", om.output_rms_db, running, txt
+
+        if self._transient_mascot_ticks > 0:
+            self._transient_mascot_ticks -= 1
+            mode_now = "edm" if on_music_tab else ("radio" if self.profile.voice_fx.mode in ("radio", "megaphone", "telephone") else ("cyborg" if self.profile.voice_fx.mode in ("robot", "cyborg") else "studio"))
+            rms_now = self.engine.metrics.output_rms_db if self.engine.is_running else -96.0
+            return mode_now, rms_now, self.engine.is_running, self._transient_mascot_msg
+
+        if self.profile.muted and self.engine.is_running:
+            return "studio", -96.0, True, "🔇 Microfone mutado! (Ctrl+Alt+M)"
+
+        if self.engine.is_recording_test:
+            sec = self.engine.test_recording_progress * 5.0
+            return "studio", self.engine.metrics.output_rms_db, True, f"⏺ Gravando teste ({sec:.1f}s / 5.0s)..."
 
         if not self.engine.is_running:
             fx_mode = self.profile.voice_fx.mode

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import threading
+import time
 from typing import Callable
 
 import numpy as np
@@ -105,6 +106,18 @@ class PenoisaAudioEngine:
         self._cal_collected = 0
         self._cal_callback: Callable[[NoiseCalibration], None] | None = None
 
+        # Quick 5s processed test recorder (lets user hear exact Discord-bound voice!)
+        self._rec_active = False
+        self._rec_target_samples = 0
+        self._rec_chunks: list[np.ndarray] = []
+        self._rec_collected = 0
+        self._rec_callback: Callable[[np.ndarray], None] | None = None
+        self.last_test_recording: np.ndarray | None = None
+
+        # Hot-plug / USB disconnect health watchdog
+        self._last_cb_monotonic: float = 0.0
+        self._stream_error_count: int = 0
+
         self._input_dev: AudioDeviceInfo | None = None
         self._output_dev: AudioDeviceInfo | None = None
         self._monitor_dev: AudioDeviceInfo | None = None
@@ -127,6 +140,66 @@ class PenoisaAudioEngine:
         if not self._cal_active or self._cal_target_samples <= 0:
             return 0.0
         return min(self._cal_collected / self._cal_target_samples, 1.0)
+
+    @property
+    def is_recording_test(self) -> bool:
+        return self._rec_active
+
+    @property
+    def test_recording_progress(self) -> float:
+        if not self._rec_active or self._rec_target_samples <= 0:
+            return 0.0
+        return min(self._rec_collected / self._rec_target_samples, 1.0)
+
+    def needs_reconnect(self, stall_timeout_sec: float = 2.8) -> bool:
+        """Detect USB hot-unplug, sleep/wake stall, or dead PortAudio stream."""
+        if not self._running:
+            return False
+        if self._in_stream is None or self._out_stream is None:
+            return True
+        if not self._in_stream.active or not self._out_stream.active:
+            return True
+        if self._last_cb_monotonic > 0.0 and (time.monotonic() - self._last_cb_monotonic) > stall_timeout_sec:
+            return True
+        return False
+
+    def start_test_recording(
+        self,
+        seconds: float = 5.0,
+        on_complete: Callable[[np.ndarray], None] | None = None,
+    ) -> None:
+        """Record `seconds` of the final processed audio so the user can replay their exact Discord sound."""
+        self._rec_chunks = []
+        self._rec_collected = 0
+        self._rec_target_samples = int(self.sample_rate * max(seconds, 1.0))
+        self._rec_callback = on_complete
+        self._rec_active = True
+
+    def play_test_recording(
+        self,
+        monitor_dev: AudioDeviceInfo | None = None,
+        on_done: Callable[[], None] | None = None,
+    ) -> bool:
+        """Play the last captured 5s processed test clip asynchronously on the user's headphones."""
+        if self.last_test_recording is None or self.last_test_recording.size == 0 or sd is None:
+            return False
+        clip = self.last_test_recording.copy()
+        dev_idx = monitor_dev.index if monitor_dev is not None else (
+            self._monitor_dev.index if self._monitor_dev is not None else None
+        )
+
+        def _worker() -> None:
+            try:
+                stereo = np.stack([clip, clip], axis=1)
+                sd.play(stereo, samplerate=self.sample_rate, device=dev_idx, blocking=True)
+            except Exception:
+                pass
+            finally:
+                if on_done is not None:
+                    on_done()
+
+        threading.Thread(target=_worker, daemon=True, name="penoisa-replay").start()
+        return True
 
     def update_profile(self, profile: PeripheralProfile) -> None:
         with self._lock:
@@ -159,6 +232,9 @@ class PenoisaAudioEngine:
         threading.Thread(target=_worker, daemon=True, name="penoisa-calibration").start()
 
     def _input_callback(self, indata: np.ndarray, frames: int, time_info, status) -> None:
+        self._last_cb_monotonic = time.monotonic()
+        if status:
+            self._stream_error_count += 1
         # Downmix multi-channel microphone to mono float32
         if indata.ndim == 2 and indata.shape[1] > 1:
             mono = np.mean(indata, axis=1, dtype=np.float32)
@@ -184,6 +260,20 @@ class PenoisaAudioEngine:
 
         with self._lock:
             processed = self.pipeline.process_block(mono, far_end=far_end)
+
+        # Capture processed clip if 5s quick voice test is active
+        if self._rec_active:
+            self._rec_chunks.append(processed.copy())
+            self._rec_collected += processed.size
+            if self._rec_collected >= self._rec_target_samples:
+                self._rec_active = False
+                clip = np.concatenate(self._rec_chunks)
+                self.last_test_recording = clip
+                cb = self._rec_callback
+                self._rec_chunks = []
+                self._rec_callback = None
+                if cb is not None:
+                    threading.Thread(target=cb, args=(clip,), daemon=True, name="penoisa-rec-done").start()
 
         self._out_queue.push(processed)
         if self._monitor_enabled and self._mon_stream is not None:
@@ -276,6 +366,8 @@ class PenoisaAudioEngine:
                 spk_name = monitor_dev.name if monitor_dev is not None else ""
                 self._loopback.start(speaker_name=spk_name)
             self._in_stream.start()
+            self._last_cb_monotonic = time.monotonic()
+            self._stream_error_count = 0
             self._running = True
         except Exception as exc:
             self.last_error = str(exc)
@@ -285,6 +377,8 @@ class PenoisaAudioEngine:
     def stop(self) -> None:
         self._running = False
         self._cal_active = False
+        self._rec_active = False
+        self._last_cb_monotonic = 0.0
         self._loopback.stop()
         for stream_attr in ("_in_stream", "_out_stream", "_mon_stream"):
             stream = getattr(self, stream_attr, None)

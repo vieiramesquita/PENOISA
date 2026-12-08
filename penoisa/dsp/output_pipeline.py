@@ -9,6 +9,12 @@ import numpy as np
 from scipy import signal
 
 from penoisa.config import OutputProfile
+from penoisa.dsp.autoeq import (
+    BUILTIN_AUTOEQ_CURVES,
+    AutoEQCurve,
+    AutoEQProcessor,
+    parse_autoeq_file,
+)
 from penoisa.dsp.pipeline import BaseAudioPipeline
 from penoisa.dsp.voice_chain import (
     _biquad_highshelf_sos,
@@ -28,6 +34,9 @@ class OutputPipeline(BaseAudioPipeline):
         self._eq_sig: tuple[float, ...] | None = None
         self._eq_sos: np.ndarray | None = None
         self._eq_zi: np.ndarray | None = None
+        self._autoeq = AutoEQProcessor(sample_rate=sample_rate)
+        self._autoeq_key: tuple[str, str] = ("", "")
+        self._sync_autoeq(profile)
 
         # Psychoacoustic sub-bass extraction (<105 Hz) & harmonic shaper (95-310 Hz)
         self._sub_lpf = signal.butter(2, 105.0, btype="lowpass", fs=sample_rate, output="sos")
@@ -43,12 +52,29 @@ class OutputPipeline(BaseAudioPipeline):
         self._comp_env = 0.0
         self._comp_gain_db = 0.0
 
+    def _sync_autoeq(self, profile: OutputProfile) -> None:
+        key = (profile.autoeq_name, profile.autoeq_custom_path)
+        if key == self._autoeq_key:
+            return
+        self._autoeq_key = key
+        curve: AutoEQCurve | None = None
+        if profile.autoeq_custom_path:
+            try:
+                curve = parse_autoeq_file(profile.autoeq_custom_path)
+            except Exception:
+                curve = None
+        if curve is None:
+            curve = BUILTIN_AUTOEQ_CURVES.get(profile.autoeq_name)
+        self._autoeq.set_curve(curve)
+
     def update_profile(self, profile: OutputProfile) -> None:
         self.profile = profile
+        self._sync_autoeq(profile)
 
     def reset(self) -> None:
         if self._eq_sos is not None:
             self._eq_zi = np.zeros((self._eq_sos.shape[0], 2, 2), dtype=np.float64)
+        self._autoeq.reset()
         self._sub_lpf_zi.fill(0.0)
         self._harm_bpf_zi.fill(0.0)
         self._xover_zi.fill(0.0)
@@ -97,13 +123,14 @@ class OutputPipeline(BaseAudioPipeline):
         if p.bypass:
             out = x
         else:
+            # 0. Headphone / Speaker AutoEQ corrective curve (Harman Target / imported .txt)
+            y = self._autoeq.process(x)
+
             # 1. 5-Band Stereo Mastering EQ (Sub 60, Kick 115, Mid 1k, Presence 4k, Air 11k)
             self._rebuild_eq_if_needed(p)
             if self._eq_sos is not None and self._eq_zi is not None:
                 # sosfilt along axis=0 expects zi shape (n_sections, 2, n_channels)
-                y, self._eq_zi = signal.sosfilt(self._eq_sos, x, axis=0, zi=self._eq_zi)
-            else:
-                y = x
+                y, self._eq_zi = signal.sosfilt(self._eq_sos, y, axis=0, zi=self._eq_zi)
 
             # 2. Psychoacoustic Sub-Bass Harmonic Enhancer (MaxxBass-style punch without muddy sub clipping)
             if p.psycho_bass > 0.01:

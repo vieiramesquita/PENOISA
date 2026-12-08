@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.4.0-00d4ff?style=for-the-badge" alt="Version 0.4.0" />
+  <img src="https://img.shields.io/badge/version-0.5.0-00d4ff?style=for-the-badge" alt="Version 0.5.0" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
@@ -41,8 +41,13 @@ A **Penosa** — nossa galinha acústica futurista com crista de equalizador hol
 - **Auto-Distância ("Modo Cadeira Deitada"):** Auto-Leveler guiado por fala (congela no silêncio — zero *noise pumping*) + restauração dinâmica de proximidade (devolve corpo vocal em 150 Hz, corta som de quarto em 480 Hz e realça clareza em 3.2 kHz quando você afasta do microfone).
 - **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate com histerese (5 dB) + hold time (160 ms), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
 - **Voice FX em Tempo Real:** `Studio Broadcast`, `Rádio / Walkie-Talkie` (bandpass + saturação + estática + **Roger Beep automático**), `Robô / Androide`, `Ciborgue Grave` (Pitch Shifter Dual-Tap real-time sem priming mudo + Ring Mod), `Megafone` e `Telefone`.
-- **Pipeline de Saída Estéreo (Música Eletrônica, Jogos e Calls):**
+- **Pipeline de Saída Estéreo + AutoEQ (Música Eletrônica, Jogos e Calls):**
+  - **AutoEQ de Fones/Caixas:** curvas Harman embutidas + importador de arquivos `.txt` do AutoEQ.app / Equalizer APO.
   - **Sub-Bass Psicoacústico** (harmônicas 95–310 Hz), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, EQ 5 bandas estéreo, Bus Punch Compressor e True-Peak Limiter.
+- **Uso Diário Sem Atrito:**
+  - **Hotkeys Globais (`Ctrl+Alt+1..5`, `Ctrl+Alt+B`, `Ctrl+Alt+M`)** via Win32 nativo (funciona em jogos/Discord sem Alt+Tab).
+  - **Testar 5s (`⏺ Testar 5s`):** grava e reproduz exatamente como seus amigos te ouvem.
+  - **Auto-Reconnect USB / Suspensão**, **Presets Customizados** (Salvar/Exportar/Importar), **Auto-Start minimizado na bandeja** e launcher silencioso (`scripts/PENOISA_Silent.vbs`).
 - **Integração Multiplataforma (Discord / OBS / Meet):**
   - **Windows:** diagnóstico automático do VB-Audio Virtual Cable (`CABLE Output`, 48 kHz) + WASAPI Shared Mode.
   - **Linux (PipeWire / PulseAudio) e WSL2 (WSLg):** criação automática em 1 clique de **`PENOISA_Virtual_Mic`** e **`PENOISA_Music_Enhancer`** via `pactl`.

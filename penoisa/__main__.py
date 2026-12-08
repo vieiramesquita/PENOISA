@@ -110,7 +110,7 @@ def _cmd_teardown_linux_virtual() -> int:
     return 0
 
 
-def _launch_gui() -> int:
+def _launch_gui(minimized: bool = False) -> int:
     from PySide6.QtWidgets import QApplication
     from penoisa.ui.main_window import PenoisaMainWindow
 
@@ -118,7 +118,10 @@ def _launch_gui() -> int:
     app.setApplicationName("PENOISA")
     app.setQuitOnLastWindowClosed(False)
     win = PenoisaMainWindow()
-    win.show()
+    if minimized:
+        win.hide()
+    else:
+        win.show()
     return app.exec()
 
 
@@ -127,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list-devices", action="store_true", help="List audio devices and exit")
     parser.add_argument("--benchmark", action="store_true", help="Run real-time 10ms block DSP benchmark")
     parser.add_argument("--diagnose", action="store_true", help="Diagnose OS/Discord virtual audio routing")
+    parser.add_argument("--minimized", action="store_true", help="Launch minimized in the System Tray")
     parser.add_argument(
         "--setup-linux-virtual",
         action="store_true",
@@ -149,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_setup_linux_virtual()
     if args.teardown_linux_virtual:
         return _cmd_teardown_linux_virtual()
-    return _launch_gui()
+    return _launch_gui(minimized=args.minimized)
 
 
 if __name__ == "__main__":

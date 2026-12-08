@@ -157,7 +157,15 @@ class InputPipeline(BaseAudioPipeline):
         in_rms = _rms_db(x)
         in_peak = _peak_db(x)
 
-        if prof.bypass:
+        if prof.muted:
+            out = np.zeros_like(x)
+            nr_db = 0.0
+            aec_db = 0.0
+            aec_active = False
+            gr_db = 0.0
+            gate_open = False
+            vad = 0.0
+        elif prof.bypass:
             out = x
             nr_db = 0.0
             aec_db = 0.0
