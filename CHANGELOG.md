@@ -12,6 +12,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - Added a live **Language selector** (`🌐 Language`) inside **Advanced Settings → System & Hotkeys** that instantaneously updates all buttons, tabs, sliders, tooltips, Soundboard preset labels, Penosa mascot speech bubbles/boops, spectrum legend, LCD telemetry, and System Tray menus without restarting the audio engine.
   - Internal preset keys remain stable across all languages so existing saved microphone profiles and global hotkeys never break when switching languages.
   - Added unit tests verifying 100% key parity across all 5 languages and live switching in `PenoisaMainWindow`.
+- **Documentation & Visual Polish:**
+  - Added official high-resolution desktop interface screenshot (`docs/screenshot.png`) showcased in `README.md` and linked `CHANGELOG.md` directly from the repository homepage.
+
+### Fixed
+- Fixed Qt mnemonic ampersand escaping (`&` → `&&`) in the collapsible `Advanced Settings` drawer button across all 5 languages and explicitly listed `penoisa.i18n` in `penoisa.spec`.
 
 ## [0.7.0] - 2026-12-08
 
@@ -22,6 +27,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   - **Collapsible `⚙ Configurações Avançadas` drawer** (collapsed by default for a clean, compact deck; expands smoothly to reveal all 5 advanced tabs).
   - Fixed squashed/overlapping Soundboard pads with fixed comfortable height (`38px`) and crisp spacing.
   - Fixed Qt mnemonic underscores (`&` → `&&`) in tab titles and replaced clipped header pills with a single clean monospace LCD telemetry strip.
+
+## [0.6.4] - 2026-12-08
+
+### Fixed
+- Enforced launching cleanly in `Crystal Studio` (`Studio Cristalino`) on every startup (`always_start_studio = True`, keeping learned room calibration intact) and isolated all UI smoke tests to `tmp_path` so running `pytest` never overwrites `~/.penoisa`.
+
+## [0.6.3] - 2026-12-08
+
+### Fixed
+- Updated offscreen UI smoke test to accept zero audio devices on headless GitHub Actions `windows-latest` runners, enabling green automated Windows `.zip` and `-Portable.exe` builds.
 
 ## [0.6.1] - 2026-12-08
 

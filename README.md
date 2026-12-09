@@ -118,6 +118,22 @@ uv run pytest -v
 
 ---
 
+## Changelog
+
+See the full release history in **[CHANGELOG.md](CHANGELOG.md)**.
+
+- **`v0.8.0`** — English set as default language with live 5-language UI switching (`EN`, `PT-BR`, `FR`, `ES`, `RU`) + official desktop screenshot.
+- **`v0.7.0`** — Neo-Winamp / WMP 2000s Hi-Fi Deck redesign, 32×14 segmented LED spectrum analyzer, fixed 3×4 Soundboard, and collapsible **Advanced Settings** drawer.
+- **`v0.6.1 – v0.6.4`** — Automated GitHub Actions standalone Windows builds (`.zip` + `-Portable.exe`), strict `Crystal Studio` startup default, and isolated UI tests.
+- **`v0.6.0`** — 4 new Voice FX presets (`Anime Kawaii`, `Demon / Final Boss`, `Astronaut / Apollo`, `Cave / Epic Echo`) + 14 dedicated Penosa avatars (1 per preset + Mute + DJ Bass).
+- **`v0.5.0`** — Win32 Global Hotkeys (`Ctrl+Alt+1..8`, `B`, `M`), 5s processed voice test playback, USB hot-plug auto-reconnect, Custom Presets, and Headphone AutoEQ (`.txt` importer).
+- **`v0.4.0`** — Adaptive Auto-Distance ("Reclined Chair Mode") with speech-gated auto-leveler + dynamic proximity EQ and fast matrix-projection spectrum analyzer.
+- **`v0.3.0 – v0.3.1`** — Introduction of **Penosa** 🐔🎧 live-reactive mascot stage and official app/tray icon.
+- **`v0.2.0`** — Anti-Bleed Acoustic Echo Cancellation (AEC via WASAPI Loopback), Stereo Output Pipeline, Linux/WSL2 virtual device setup, and Deep Cyborg pitch-shifter fix.
+- **`v0.1.0`** — Initial 48 kHz real-time DSP MVP (DeepFilterNet 3 ONNX, RNNoise, room calibration notches, broadcast voice chain, and PySide6 Studio UI).
+
+---
+
 ## Authorship
 
 Developed in partnership by **Vinícius Vieira Mesquita** ([@vieiramesquita](https://github.com/vieiramesquita)) & **Antigravity (Google DeepMind)** — a personal real-time audio engineering project.
