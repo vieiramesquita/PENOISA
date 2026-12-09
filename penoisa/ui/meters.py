@@ -7,6 +7,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
+from penoisa.i18n import t
+
 
 class LevelMeterBar(QWidget):
     """Winamp-style segmented LED horizontal VU meter (-64 dB to 0 dB) with floating peak LED."""
@@ -259,8 +261,8 @@ class DualSpectrumWidget(QWidget):
         # Compact legend top-right
         p.setFont(QFont("Cascadia Code", 7.5, QFont.Weight.Bold))
         p.setPen(QColor("#f59e0b"))
-        p.drawText(w - 178, 3, 82, 13, Qt.AlignmentFlag.AlignRight, "— Mic Cru")
+        p.drawText(w - 190, 3, 94, 13, Qt.AlignmentFlag.AlignRight, t("spec_raw"))
         p.setPen(QColor("#34f5a7"))
-        p.drawText(w - 94, 3, 84, 13, Qt.AlignmentFlag.AlignRight, "▮ PENOISA")
+        p.drawText(w - 94, 3, 84, 13, Qt.AlignmentFlag.AlignRight, t("spec_out"))
 
         p.end()

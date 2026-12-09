@@ -116,6 +116,7 @@ class AppState(BaseModel):
     always_start_studio: bool = True
     hotkeys_enabled: bool = True
     start_minimized: bool = False
+    language: str = "en"
 
 
 class OutputProfile(BaseModel):

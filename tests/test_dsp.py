@@ -161,6 +161,25 @@ def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
 
     app = QApplication.instance() or QApplication([])
     win = PenoisaMainWindow(allow_autostart_engine=False)
+    # Default language must be English ('en')
+    assert win.app_state.language == "en"
+    assert "Start Engine" in win.btn_power.text()
+    assert "Crystal Studio" in win._preset_buttons["Studio Cristalino"].text()
+
+    # Live language switching across all 5 supported languages
+    expected_start = {
+        "pt-BR": "Iniciar Engine",
+        "fr": "Démarrer",
+        "es": "Iniciar Motor",
+        "ru": "Запустить",
+        "en": "Start Engine",
+    }
+    for lang_code, expected_text in expected_start.items():
+        idx_l = win.cmb_language.findData(lang_code)
+        assert idx_l >= 0
+        win.cmb_language.setCurrentIndex(idx_l)
+        assert expected_text in win.btn_power.text()
+
     # Must always launch cleanly in Studio Cristalino
     assert win.profile.preset_name == "Studio Cristalino"
     assert win.profile.voice_fx.mode == "clean"
@@ -466,3 +485,43 @@ def test_all_14_penosa_avatars_exist() -> None:
     for key, spec in MODE_THEMES.items():
         p = ASSETS_DIR / spec["file"]
         assert p.exists() and p.stat().st_size > 10_000, f"Missing avatar for {key}: {p}"
+
+
+def test_i18n_all_five_languages_complete() -> None:
+    from penoisa.config import BUILTIN_PRESETS, OUTPUT_PRESETS, AppState
+    from penoisa.i18n import (
+        BOOP_QUIPS_BY_LANG,
+        OUTPUT_PRESET_LABELS,
+        PRESET_LABELS,
+        STRINGS,
+        SUPPORTED_LANGUAGES,
+        get_language,
+        preset_display_name,
+        set_language,
+        t,
+    )
+
+    assert AppState().language == "en"
+    expected_langs = ("en", "pt-BR", "fr", "es", "ru")
+    assert tuple(code for code, _ in SUPPORTED_LANGUAGES) == expected_langs
+
+    en_keys = set(STRINGS["en"].keys())
+    assert len(en_keys) >= 120
+    for code in expected_langs:
+        assert code in STRINGS
+        missing = en_keys - set(STRINGS[code].keys())
+        assert not missing, f"Language '{code}' missing string keys: {missing}"
+        for pname in BUILTIN_PRESETS:
+            assert pname in PRESET_LABELS[code], f"Language '{code}' missing preset label: {pname}"
+        for oname in OUTPUT_PRESETS:
+            assert oname in OUTPUT_PRESET_LABELS[code], f"Language '{code}' missing output preset: {oname}"
+        assert len(BOOP_QUIPS_BY_LANG[code]) >= 5
+
+    # Verify switching & fallback to English on unknown code
+    set_language("ru")
+    assert get_language() == "ru"
+    assert preset_display_name("Studio Cristalino") == "Кристальная Студия"
+    assert "Запустить" in t("btn_start")
+    set_language("invalid-code")
+    assert get_language() == "en"
+    assert preset_display_name("Studio Cristalino") == "Crystal Studio"

@@ -1,106 +1,112 @@
 <p align="center">
-  <img src="penoisa/assets/mascot_studio.png" width="230" alt="Penosa — Mascote oficial do PENOISA" />
+  <img src="penoisa/assets/mascot_studio.png" width="230" alt="Penosa — Official PENOISA Mascot" />
 </p>
 
 <h1 align="center">PENOISA — Personal Noise Filtering & Audio Improvement</h1>
 
 <p align="center">
-  <b>Filtragem de ruído SOTA em 48 kHz (leve em CPU, zero VRAM) • Calibração acústica por periférico • AEC Anti-Vazamento • Voice FX • Saída Estéreo</b>
+  <b>SOTA 48 kHz Real-Time Noise Filtering (Lightweight CPU, 0 MB VRAM) • Per-Microphone Acoustic Calibration • Anti-Bleed AEC • 12-Pad Voice FX Soundboard • Stereo Output & AutoEQ</b>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.7.0-00d4ff?style=for-the-badge" alt="Version 0.7.0" />
+  <img src="https://img.shields.io/badge/version-0.8.0-00d4ff?style=for-the-badge" alt="Version 0.8.0" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
+  <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20FR%20%7C%20ES%20%7C%20RU-f59e0b?style=for-the-badge" alt="5 Languages" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
 </p>
 
 ---
 
-## Conheça a Penosa 🐔🎧 (14 Avatares Dedicados Reativos ao Vivo)
+## Meet Penosa 🐔🎧 (14 Dedicated Live-Reactive Avatars)
 
-A **Penosa** — nossa galinha acústica futurista com crista de equalizador holográfico — tem um **avatar exclusivo para cada perfil da Soundboard + Mute + DJ Bass**, reagindo a 30 FPS ao volume da sua voz/música:
+**Penosa** — our futuristic acoustic robo-chicken with a holographic equalizer crest — features a **dedicated avatar for every Soundboard preset + Mute + DJ Bass**, reacting live at 30 FPS to your voice and music:
 
 | ✨ Penosa Studio | 🌸 Penosa Kawaii | 😈 Penosa Boss | 🚀 Penosa Apollo |
 | :---: | :---: | :---: | :---: |
 | <img src="penoisa/assets/mascot_studio.png" width="160" /> | <img src="penoisa/assets/mascot_anime.png" width="160" /> | <img src="penoisa/assets/mascot_demon.png" width="160" /> | <img src="penoisa/assets/mascot_space.png" width="160" /> |
 
-| 📻 Penosa Rádio | 👾 Cyber-Penosa | 🎤 Penosa Caverna | 🔇 Mic Mutado |
+| 📻 Penosa Radio | 👾 Cyber-Penosa | 🎤 Penosa Cave | 🔇 Mic Muted |
 | :---: | :---: | :---: | :---: |
 | <img src="penoisa/assets/mascot_radio.png" width="160" /> | <img src="penoisa/assets/mascot_cyborg.png" width="160" /> | <img src="penoisa/assets/mascot_cave.png" width="160" /> | <img src="penoisa/assets/mascot_mute.png" width="160" /> |
 
-*(+ **🔊 DJ Penosa Bass**, **🎙 Podcast**, **⚡ Eco**, **🤖 Androide**, **📢 Megafone** e **🔌 Raw Bypass**!)*
+*(+ **🔊 DJ Penosa Bass**, **🎙 Podcast**, **⚡ Eco**, **🤖 Android**, **📢 Megaphone**, and **🔌 Raw Bypass**!)*
 
 ---
 
-## Recursos
+## Features
 
-- **Supressão de Ruído SOTA Leve (48 kHz nativo, ~1.6 ms por bloco de 10 ms em CPU):**
-  - **DeepFilterNet 3** via ONNX Runtime em CPU (0 MB de VRAM, sem "abafar" a voz como modelos de 16 kHz).
-  - **RNNoise** (ultra-leve com VAD neural integrado).
-  - **Spectral Gate Adaptativo** (zero-ML) + **Pré-limpeza Espectral** da sala.
-- **Cancelamento de Eco Acústico (AEC) Anti-Vazamento:**
-  - Captura a referência dos alto-falantes/fone via **Windows WASAPI Loopback** (`pyaudiowpatch`) sem cabos extras e aplica filtro adaptativo **Partitioned FDAF NLMS** + Supressor de Eco Residual com *Double-Talk Detector* — impedindo que outras pessoas no Discord se ouçam pelo seu microfone.
-- **Calibração Acústica por Periférico (3s):**
-  - Perfis individuais salvos automaticamente por microfone em `~/.penoisa/profiles/`.
-  - Aprende o piso de ruído estacionário da sala e cria *notch filters* cirúrgicos para zumbidos tonais (60 Hz, 120 Hz, 180 Hz, ventoinha, coil whine USB).
-- **Auto-Distância ("Modo Cadeira Deitada"):** Auto-Leveler guiado por fala (congela no silêncio — zero *noise pumping*) + restauração dinâmica de proximidade (devolve corpo vocal em 150 Hz, corta som de quarto em 480 Hz e realça clareza em 3.2 kHz quando você afasta do microfone).
-- **Cadeia Vocal Broadcast:** High-Pass Filter, EQ 3 bandas, De-Esser dinâmico, Noise Gate com histerese (5 dB) + hold time (160 ms), Compressor soft-knee, Makeup Gain e Limiter anti-clipping.
-- **Soundboard de 12 Voice FX em Tempo Real:** `Studio Cristalino` *(padrão)*, `Podcast`, `Ultra-Leve (Eco)`, `Rádio / Walkie-Talkie` (+ **Roger Beep**), `Robô`, `Ciborgue Grave`, `Megafone`, `Anime Kawaii 🌸` (+6.5 st + formante feminino/shimmer), `Demônio / Boss 😈` (sub-oitava + caverna), `Astronauta / Apollo 🚀` (capacete + **Quindar Tone**), `Caverna / Eco Épico 🎤` e `Cru (Bypass)`.
-- **Pipeline de Saída Estéreo + AutoEQ (Música Eletrônica, Jogos e Calls):**
-  - **AutoEQ de Fones/Caixas:** curvas Harman embutidas + importador de arquivos `.txt` do AutoEQ.app / Equalizer APO.
-  - **Sub-Bass Psicoacústico** (harmônicas 95–310 Hz), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, EQ 5 bandas estéreo, Bus Punch Compressor e True-Peak Limiter.
-- **Uso Diário Sem Atrito:**
-  - **Hotkeys Globais (`Ctrl+Alt+1..5`, `Ctrl+Alt+B`, `Ctrl+Alt+M`)** via Win32 nativo (funciona em jogos/Discord sem Alt+Tab).
-  - **Testar 5s (`⏺ Testar 5s`):** grava e reproduz exatamente como seus amigos te ouvem.
-  - **Auto-Reconnect USB / Suspensão**, **Presets Customizados** (Salvar/Exportar/Importar), **Auto-Start minimizado na bandeja** e launcher silencioso (`scripts/PENOISA_Silent.vbs`).
-- **Integração Multiplataforma (Discord / OBS / Meet):**
-  - **Windows:** diagnóstico automático do VB-Audio Virtual Cable (`CABLE Output`, 48 kHz) + WASAPI Shared Mode.
-  - **Linux (PipeWire / PulseAudio) e WSL2 (WSLg):** criação automática em 1 clique de **`PENOISA_Virtual_Mic`** e **`PENOISA_Music_Enhancer`** via `pactl`.
-
----
-
-## Download Direto (Windows — Sem Python / Sem `uv`)
-
-Baixe a versão compilada pronta na aba **[Releases do GitHub](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
-
-- **`PENOISA-v0.7.0-Windows-x64.zip`** *(Recomendado — abre em < 1s)*: extraia a pasta e dê dois cliques em **`PENOISA.exe`**.
-- **`PENOISA-v0.7.0-Portable.exe`** *(Arquivo único)*: um único `.exe` portátil com o ícone da Penosa — só baixar e abrir!
-
-> **Primeira vez no Windows:** tenha o [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) instalado (o próprio PENOISA faz o diagnóstico automático e te guia em 2 cliques para ligar no Discord/OBS/Meet).
+- **Multi-Language Live UI (5 Languages):**
+  - **English (Default)**, **Português (Brasil)**, **Français**, **Español**, and **Русский** — switchable live inside **Advanced Settings → System & Hotkeys** without interrupting audio.
+- **Neo-Winamp / 2000s Hi-Fi Deck UI:**
+  - Brushed dark gunmetal 3D-beveled chassis, classic 32×14 segmented Winamp LED spectrum analyzer with gravity peak-hold, monospace LCD telemetry strip, 3×4 Soundboard, and a collapsible **Advanced Settings** drawer (collapsed by default).
+- **Lightweight SOTA Noise Suppression (Native 48 kHz, ~1.1 ms per 10 ms block on CPU):**
+  - **DeepFilterNet 3** via ONNX Runtime on CPU (0 MB VRAM, crystal-clear full-band 48 kHz voice with zero muffling).
+  - **RNNoise** (ultra-lightweight with built-in neural VAD).
+  - **Adaptive Spectral Gate** (zero-ML) + **Room Spectral Pre-Clean**.
+- **Anti-Bleed Acoustic Echo Cancellation (AEC):**
+  - Captures speaker/headphone reference via **Windows WASAPI Loopback** (`pyaudiowpatch`) with no extra cables and applies a **Partitioned FDAF NLMS** adaptive filter + double-talk-safe Residual Echo Suppressor — stopping people on Discord from hearing themselves through your mic.
+- **Per-Microphone Room Calibration (3s):**
+  - Individual profiles automatically saved per microphone in `~/.penoisa/profiles/`.
+  - Learns stationary room noise floor and generates surgical notch filters for tonal hums (50/60 Hz, 120 Hz, 180 Hz, PC fans, USB coil whine).
+- **Auto-Distance ("Reclined Chair Mode"):**
+  - Speech-gated auto-leveler (freezes in silence — zero noise pumping) + dynamic proximity restoration (restores vocal warmth at 150 Hz, trims room boxiness at 480 Hz, and lifts clarity at 3.2 kHz when you lean back from the mic).
+- **Broadcast Voice Chain:** High-Pass Filter, 3-band EQ, dynamic De-Esser, hysteresis Noise Gate (5 dB + 160 ms hold), soft-knee Compressor, Makeup Gain, and anti-clipping Limiter.
+- **12-Pad Real-Time Voice FX Soundboard:** `Crystal Studio` *(always default on launch)*, `Podcast / Broadcast`, `Ultra-Light (Eco)`, `Radio / Walkie-Talkie` (+ **Roger Beep**), `Robot / Android`, `Deep Cyborg`, `Megaphone`, `Anime Kawaii 🌸` (+6.5 st + airy female formant/shimmer), `Demon / Final Boss 😈` (sub-octave + cavern), `Astronaut / Apollo 🚀` (helmet + **2475 Hz Quindar Tone**), `Cave / Epic Echo 🎤`, and `Raw (Bypass)`.
+- **Stereo Output Pipeline + AutoEQ (Electronic Music, Gaming & Calls):**
+  - **Headphone / Speaker AutoEQ:** built-in Harman-inspired curves + `.txt` importer for AutoEQ.app / Equalizer APO `ParametricEQ.txt` files.
+  - **Psychoacoustic Sub-Bass** (95–310 Hz harmonic punch), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, 5-band stereo EQ, Bus Punch Compressor, and True-Peak Limiter.
+- **Frictionless Daily Driver:**
+  - **Global Hotkeys (`Ctrl+Alt+1..8`, `Ctrl+Alt+B`, `Ctrl+Alt+M`)** via native Win32 (works in games & Discord without Alt+Tab).
+  - **Test 5s (`⏺ Test 5s`):** records 5 seconds of your fully processed voice and plays it back so you hear exactly what your friends hear.
+  - **USB Hot-Plug Auto-Reconnect**, **Custom User Presets** (Save/Delete/Export/Import JSON), **Auto-Start minimized to System Tray**, and silent launcher (`scripts/PENOISA_Silent.vbs`).
+- **Cross-Platform Integration (Discord / OBS / Meet):**
+  - **Windows:** automatic VB-Audio Virtual Cable diagnostics (`CABLE Output`, 48 kHz) + WASAPI Shared Mode.
+  - **Linux (PipeWire / PulseAudio) & WSL2 (WSLg):** 1-click creation of **`PENOISA_Virtual_Mic`** and **`PENOISA_Music_Enhancer`** via `pactl`.
 
 ---
 
-## Como Executar (Modo Desenvolvedor / Código-Fonte)
+## Direct Download (Windows — No Python / No `uv` Needed)
+
+Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
+
+- **`PENOISA-v0.8.0-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
+- **`PENOISA-v0.8.0-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
+
+> **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
+
+---
+
+## Running from Source (Developer Mode)
 
 ### Windows (WASAPI + VB-Audio Virtual Cable)
 
 ```powershell
 uv sync --extra dev
-uv run penoisa --diagnose       # Verifica VB-Cable / 48 kHz / Discord
-uv run penoisa --list-devices   # Lista periféricos WASAPI
-uv run penoisa --benchmark      # Benchmark DSP em blocos de 10 ms
-uv run penoisa                  # Abre interface desktop + System Tray
+uv run penoisa --diagnose       # Check VB-Cable / 48 kHz / Discord readiness
+uv run penoisa --list-devices   # List WASAPI audio peripherals
+uv run penoisa --benchmark      # Benchmark DSP on 10 ms blocks
+uv run penoisa                  # Launch desktop Hi-Fi Deck + System Tray
 ```
 
-### Linux Nativo (PipeWire / PulseAudio) e WSL2 (WSLg)
+### Native Linux (PipeWire / PulseAudio) & WSL2 (WSLg)
 
 ```bash
 chmod +x scripts/setup_linux.sh
 ./scripts/setup_linux.sh
 
-# Em Linux nativo:
-uv run penoisa --setup-linux-virtual   # Cria PENOISA_Virtual_Mic + PENOISA_Music_Enhancer
+# Native Linux:
+uv run penoisa --setup-linux-virtual   # Creates PENOISA_Virtual_Mic + PENOISA_Music_Enhancer
 uv run penoisa --diagnose
 uv run penoisa
 
-# Em WSL2 compartilhando diretório Windows (venv isolado em ~/.penoisa-venv):
+# WSL2 sharing a Windows directory (isolated venv in ~/.penoisa-venv):
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa --diagnose
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa --setup-linux-virtual
 UV_PROJECT_ENVIRONMENT=$HOME/.penoisa-venv uv run penoisa
 ```
 
-## Testes Automatizados
+## Automated Tests
 
 ```powershell
 uv run pytest -v
@@ -108,6 +114,6 @@ uv run pytest -v
 
 ---
 
-## Autoria
+## Authorship
 
-Desenvolvido em parceria por **Vinícius Vieira Mesquita** ([@vieiramesquita](https://github.com/vieiramesquita)) & **Antigravity (Google DeepMind)** — projeto pessoal de engenharia de áudio em tempo real.
+Developed in partnership by **Vinícius Vieira Mesquita** ([@vieiramesquita](https://github.com/vieiramesquita)) & **Antigravity (Google DeepMind)** — a personal real-time audio engineering project.

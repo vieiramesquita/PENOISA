@@ -3,6 +3,16 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.8.0] - 2026-12-08
+
+### Added
+- **Multi-Language Support / Live Internationalization (`penoisa/i18n.py`):**
+  - **English (`en`)** is now the default application language (and default `README.md` language).
+  - Added full live translations for **Português (Brasil) (`pt-BR`)**, **Français (`fr`)**, **Español (`es`)**, and **Русский (`ru`)**.
+  - Added a live **Language selector** (`🌐 Language`) inside **Advanced Settings → System & Hotkeys** that instantaneously updates all buttons, tabs, sliders, tooltips, Soundboard preset labels, Penosa mascot speech bubbles/boops, spectrum legend, LCD telemetry, and System Tray menus without restarting the audio engine.
+  - Internal preset keys remain stable across all languages so existing saved microphone profiles and global hotkeys never break when switching languages.
+  - Added unit tests verifying 100% key parity across all 5 languages and live switching in `PenoisaMainWindow`.
+
 ## [0.7.0] - 2026-12-08
 
 ### Changed

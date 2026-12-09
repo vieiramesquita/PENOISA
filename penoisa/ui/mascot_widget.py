@@ -19,6 +19,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 
+from penoisa.i18n import boop_quips, t
 from penoisa.paths import get_assets_dir
 
 ASSETS_DIR = get_assets_dir()
@@ -270,7 +271,7 @@ class MascotStageWidget(QWidget):
             "padding: 6px 8px; font-family: 'Cascadia Code', Consolas, monospace; font-size: 10.5px; color: #5ef5b8;"
         )
 
-        self.lbl_hint = QLabel("Clique na Penosa para um boop 🐔")
+        self.lbl_hint = QLabel(t("boop_hint"))
         self.lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_hint.setStyleSheet("color: #6e7681; font-size: 10px;")
 
@@ -279,8 +280,11 @@ class MascotStageWidget(QWidget):
         lay.addWidget(self.bubble)
         lay.addWidget(self.lbl_hint)
 
+    def retranslate(self) -> None:
+        self.lbl_hint.setText(t("boop_hint"))
+
     def _trigger_boop(self) -> None:
-        self._boop_text = random.choice(BOOP_QUIPS)
+        self._boop_text = random.choice(boop_quips())
         self._boop_ticks = 75  # ~2.5 seconds at 30 FPS
 
     def current_accent_hex(self) -> str:
