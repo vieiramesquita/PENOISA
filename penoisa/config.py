@@ -113,6 +113,7 @@ class AppState(BaseModel):
     sample_rate: int = 48000
     block_size: int = 480  # 10 ms at 48 kHz
     auto_start_engine: bool = True
+    always_start_studio: bool = True
     hotkeys_enabled: bool = True
     start_minimized: bool = False
 

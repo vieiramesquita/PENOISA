@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.6.3-00d4ff?style=for-the-badge" alt="Version 0.6.3" />
+  <img src="https://img.shields.io/badge/version-0.6.4-00d4ff?style=for-the-badge" alt="Version 0.6.4" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
@@ -64,8 +64,8 @@ A **Penosa** — nossa galinha acústica futurista com crista de equalizador hol
 
 Baixe a versão compilada pronta na aba **[Releases do GitHub](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
 
-- **`PENOISA-v0.6.3-Windows-x64.zip`** *(Recomendado — abre em < 1s)*: extraia a pasta e dê dois cliques em **`PENOISA.exe`**.
-- **`PENOISA-v0.6.3-Portable.exe`** *(Arquivo único)*: um único `.exe` portátil com o ícone da Penosa — só baixar e abrir!
+- **`PENOISA-v0.6.4-Windows-x64.zip`** *(Recomendado — abre em < 1s)*: extraia a pasta e dê dois cliques em **`PENOISA.exe`**.
+- **`PENOISA-v0.6.4-Portable.exe`** *(Arquivo único)*: um único `.exe` portátil com o ícone da Penosa — só baixar e abrir!
 
 > **Primeira vez no Windows:** tenha o [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) instalado (o próprio PENOISA faz o diagnóstico automático e te guia em 2 cliques para ligar no Discord/OBS/Meet).
 

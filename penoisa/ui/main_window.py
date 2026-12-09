@@ -1015,8 +1015,13 @@ class PenoisaMainWindow(QMainWindow):
                 self.cmb_input.setCurrentIndex(idx)
             self.app_state.input_device = in_dev.name
             self.profile = load_profile(in_dev.name)
-            # Normalize legacy v0.1 default preset names to official "Studio Cristalino"
-            if self.profile.preset_name in ("Fifine Studio Cristalino", "Webcam Limpeza Máxima", ""):
+            # Always start cleanly in Studio Cristalino (keeping learned room calibration intact)
+            if initial and self.app_state.always_start_studio:
+                apply_preset(self.profile, "Studio Cristalino")
+                self.profile.muted = False
+                self.profile.bypass = False
+                save_profile(self.profile)
+            elif self.profile.preset_name in ("Fifine Studio Cristalino", "Webcam Limpeza Máxima", ""):
                 self.profile.preset_name = "Studio Cristalino"
                 save_profile(self.profile)
         if out_dev:

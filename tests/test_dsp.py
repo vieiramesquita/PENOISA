@@ -145,13 +145,26 @@ def test_input_pipeline_all_builtin_presets() -> None:
             assert np.all(np.isfinite(y))
 
 
-def test_ui_offscreen_smoke() -> None:
+def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from penoisa import config as cfg_mod
+
+    # Isolate all persisted config/profile writes so tests NEVER mutate user's ~/.penoisa!
+    monkeypatch.setattr(cfg_mod, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cfg_mod, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(cfg_mod, "APP_STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(cfg_mod, "OUTPUT_PROFILE_FILE", tmp_path / "output_profile.json")
+    monkeypatch.setattr(cfg_mod, "CUSTOM_PRESETS_FILE", tmp_path / "custom_presets.json")
+
     from PySide6.QtWidgets import QApplication
     from penoisa.ui.main_window import PenoisaMainWindow
 
     app = QApplication.instance() or QApplication([])
     win = PenoisaMainWindow(allow_autostart_engine=False)
+    # Must always launch cleanly in Studio Cristalino
+    assert win.profile.preset_name == "Studio Cristalino"
+    assert win.profile.voice_fx.mode == "clean"
+    assert win.profile.muted is False
     # CI runners have no physical audio hardware, so device lists may legitimately be empty
     assert win.cmb_input.count() >= 0
     assert win.cmb_output.count() >= 0
