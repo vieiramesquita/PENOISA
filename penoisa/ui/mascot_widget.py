@@ -222,10 +222,14 @@ class _MascotCanvas(QWidget):
             p.fillRect(rect, QColor("#161b22"))
         p.restore()
 
-        # 4. Crisp neon border ring around avatar
-        border_col = QColor(accent if self._running else "#3b4452")
+        # 4. Crisp brushed-chrome bezel + glowing neon rim (WMP 2000s porthole aesthetic)
+        chrome_pen = QPen(QColor("#5b718f"), 4.2)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(border_col, 2.6))
+        p.setPen(chrome_pen)
+        p.drawEllipse(rect.adjusted(-1.5, -1.5, 1.5, 1.5))
+
+        border_col = QColor(accent if self._running else "#4b5c73")
+        p.setPen(QPen(border_col, 2.2))
         p.drawEllipse(rect)
 
         p.end()
@@ -259,10 +263,11 @@ class MascotStageWidget(QWidget):
         self.bubble = QLabel("🐔 No poleiro — aperte Iniciar!")
         self.bubble.setWordWrap(True)
         self.bubble.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.bubble.setMinimumHeight(38)
+        self.bubble.setMinimumHeight(40)
         self.bubble.setStyleSheet(
-            "background-color: #0d1117; border: 1px solid #262e3a; border-radius: 10px;"
-            "padding: 6px 8px; font-size: 11px; color: #c9d1d9;"
+            "background-color: #061015; border-top: 1px solid #03070a; border-bottom: 1px solid #2c4154;"
+            "border-left: 1px solid #0c1821; border-right: 1px solid #243546; border-radius: 6px;"
+            "padding: 6px 8px; font-family: 'Cascadia Code', Consolas, monospace; font-size: 10.5px; color: #5ef5b8;"
         )
 
         self.lbl_hint = QLabel("Clique na Penosa para um boop 🐔")

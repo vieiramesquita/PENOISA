@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSlider,
     QSystemTrayIcon,
     QTabWidget,
@@ -162,8 +163,8 @@ class PenoisaMainWindow(QMainWindow):
     def __init__(self, allow_autostart_engine: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("PENOISA — Personal Noise Filtering & Audio Improvement")
-        self.setMinimumSize(1020, 770)
-        self.resize(1100, 830)
+        self.setMinimumSize(1020, 640)
+        self.resize(1080, 675)
         self.setStyleSheet(DARK_STUDIO_QSS)
         self.setWindowIcon(create_app_icon(active=True))
 
@@ -229,13 +230,17 @@ class PenoisaMainWindow(QMainWindow):
         root.setContentsMargins(14, 14, 14, 12)
         root.setSpacing(10)
 
-        # 1. Header bar
-        header = QHBoxLayout()
+        # 1. Header bar (Neo-Winamp / WMP 2000s brushed metallic top deck)
+        header_frame = QFrame()
+        header_frame.setObjectName("HeaderBar")
+        header = QHBoxLayout(header_frame)
+        header.setContentsMargins(12, 8, 12, 8)
+        header.setSpacing(8)
         title_box = QVBoxLayout()
-        title_box.setSpacing(1)
+        title_box.setSpacing(0)
         lbl_title = QLabel("PENOISA")
         lbl_title.setObjectName("TitleLabel")
-        lbl_sub = QLabel("Personal Noise Filtering & Audio Improvement  •  48 kHz Real-Time DSP")
+        lbl_sub = QLabel("Personal Noise Filtering & Audio Improvement • 48 kHz Hi-Fi Deck")
         lbl_sub.setObjectName("SubtitleLabel")
         title_box.addWidget(lbl_title)
         title_box.addWidget(lbl_sub)
@@ -279,7 +284,7 @@ class PenoisaMainWindow(QMainWindow):
         header.addWidget(self.btn_mute)
         header.addWidget(self.btn_bypass)
         header.addWidget(self.btn_power)
-        root.addLayout(header)
+        root.addWidget(header_frame)
 
         # 1b. Integration diagnostic alert banner (auto-shown if CABLE Output is disabled or mismatched)
         self.alert_banner = QFrame()
@@ -403,52 +408,40 @@ class PenoisaMainWindow(QMainWindow):
         p_outer.addLayout(p_head)
 
         p_grid = QGridLayout()
-        p_grid.setSpacing(6)
+        p_grid.setHorizontalSpacing(7)
+        p_grid.setVerticalSpacing(6)
         for idx, name in enumerate(BUILTIN_PRESETS.keys()):
             icon_prefix = PRESET_ICONS.get(name, "🎛")
             btn = QPushButton(f"{icon_prefix} {name}")
             btn.setObjectName("PresetPad")
             btn.setProperty("active", "false")
+            btn.setFixedHeight(34)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda checked=False, n=name: self._select_preset(n))
             self._preset_buttons[name] = btn
             p_grid.addWidget(btn, idx // 4, idx % 4)
         p_outer.addLayout(p_grid)
+        preset_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         right_col.addWidget(preset_card)
 
-        # Real-Time Spectrum & Meters Card
+        # Real-Time Winamp LED Spectrum & LCD Status Bar Card
         viz_card = QFrame()
         viz_card.setObjectName("Card")
         v_layout = QVBoxLayout(viz_card)
-        v_layout.setContentsMargins(12, 10, 12, 10)
+        v_layout.setContentsMargins(12, 8, 12, 8)
         v_layout.setSpacing(6)
 
-        v_top = QHBoxLayout()
-        lbl_v = QLabel("Analisador em Tempo Real")
-        lbl_v.setObjectName("SectionTitle")
-        v_top.addWidget(lbl_v)
-        v_top.addStretch(1)
-
-        self.pill_latency = QLabel("Latência: -- ms")
-        self.pill_latency.setObjectName("MetricPill")
-        self.pill_dsp = QLabel("DSP: -- ms (--%)")
-        self.pill_dsp.setObjectName("MetricPill")
-        self.pill_nr = QLabel("Redução: 0.0 dB")
-        self.pill_nr.setObjectName("MetricPill")
-        self.pill_aec = QLabel("AEC: STANDBY")
-        self.pill_aec.setObjectName("MetricPill")
-        self.pill_dist = QLabel("Dist: Perto")
-        self.pill_dist.setObjectName("MetricPill")
-        self.pill_gate = QLabel("Gate: OPEN")
-        self.pill_gate.setObjectName("MetricPill")
-        for pill in (self.pill_latency, self.pill_dsp, self.pill_nr, self.pill_aec, self.pill_dist, self.pill_gate):
-            v_top.addWidget(pill)
-        v_layout.addLayout(v_top)
+        self.lbl_lcd_telemetry = QLabel(
+            "48 kHz  │  LAT: -- ms  │  DSP: -- ms  │  NR: 0.0 dB  │  AEC: STANDBY  │  DIST: PERTO  │  STANDBY"
+        )
+        self.lbl_lcd_telemetry.setObjectName("LcdBar")
+        v_layout.addWidget(self.lbl_lcd_telemetry)
 
         self.spectrum = DualSpectrumWidget()
         v_layout.addWidget(self.spectrum)
 
         meters_row = QHBoxLayout()
-        meters_row.setSpacing(14)
+        meters_row.setSpacing(12)
         self.meter_in = LevelMeterBar("MIC")
         self.meter_out = LevelMeterBar("OUT")
         meters_row.addWidget(self.meter_in, 1)
@@ -457,16 +450,27 @@ class PenoisaMainWindow(QMainWindow):
         right_col.addWidget(viz_card, 1)
 
         hero_row.addLayout(right_col, 1)
-        root.addLayout(hero_row)
+        root.addLayout(hero_row, 1)
 
-        # 5. Detailed DSP Control Tabs
+        # 5. Collapsible "Configurações Avançadas" Drawer (hidden by default for clean compact Winamp deck!)
+        self.btn_advanced_drawer = QPushButton(
+            "⚙  Configurações Avançadas  ▸   (Denoise & AEC • Cadeia Vocal • Voice FX • Saída & AutoEQ • Sistema)"
+        )
+        self.btn_advanced_drawer.setObjectName("DrawerToggle")
+        self.btn_advanced_drawer.setCheckable(True)
+        self.btn_advanced_drawer.setChecked(False)
+        self.btn_advanced_drawer.toggled.connect(self._on_advanced_drawer_toggled)
+        root.addWidget(self.btn_advanced_drawer)
+
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._build_denoise_tab(), "🛡 Denoise & AEC")
+        self.tabs.addTab(self._build_denoise_tab(), "🛡 Denoise && AEC")
         self.tabs.addTab(self._build_voice_chain_tab(), "🎙 Cadeia Vocal")
         self.tabs.addTab(self._build_voice_fx_tab(), "🤖 Voice FX")
-        self.tabs.addTab(self._build_output_tab(), "🔊 Saída & AutoEQ")
-        self.tabs.addTab(self._build_system_tab(), "⚙ Sistema & Atalhos")
-        root.addWidget(self.tabs, 1)
+        self.tabs.addTab(self._build_output_tab(), "🔊 Saída && AutoEQ")
+        self.tabs.addTab(self._build_system_tab(), "⚙ Sistema && Atalhos")
+        self.tabs.setMinimumHeight(250)
+        self.tabs.setVisible(False)
+        root.addWidget(self.tabs)
 
         # Footer tip
         default_tip = (
@@ -1733,7 +1737,7 @@ class PenoisaMainWindow(QMainWindow):
 
     def _resolve_mascot_state(self) -> tuple[str, float, bool, str]:
         """Compute active dedicated Penosa avatar, reactive RMS energy, running state, and playful bubble."""
-        on_music_tab = self.tabs.currentIndex() == 3
+        on_music_tab = (not self.tabs.isHidden()) and self.tabs.currentIndex() == 3
         avatar_key = self._current_mascot_key(on_music_tab=on_music_tab)
 
         if self.profile.muted:
@@ -1811,6 +1815,20 @@ class PenoisaMainWindow(QMainWindow):
             return "studio", m.output_rms_db, True, "🐔 Voz cristalina em 48 kHz!"
         return "studio", m.output_rms_db, True, "✨ Penas alinhadas, ruído zero!"
 
+    def _on_advanced_drawer_toggled(self, expanded: bool) -> None:
+        self.tabs.setVisible(expanded)
+        if expanded:
+            self.btn_advanced_drawer.setText(
+                "⚙  Configurações Avançadas  ▾   (clique para recolher)"
+            )
+            if self.height() < 900:
+                self.resize(self.width(), 920)
+        else:
+            self.btn_advanced_drawer.setText(
+                "⚙  Configurações Avançadas  ▸   (Denoise & AEC • Cadeia Vocal • Voice FX • Saída & AutoEQ • Sistema)"
+            )
+            self.resize(self.width(), 675)
+
     def _update_telemetry(self) -> None:
         if self.engine.is_calibrating:
             self.cal_progress.setValue(int(self.engine.calibration_progress * 100))
@@ -1823,6 +1841,9 @@ class PenoisaMainWindow(QMainWindow):
         if not self.engine.is_running:
             self.meter_in.set_levels(-96.0, -96.0)
             self.meter_out.set_levels(-96.0, -96.0)
+            self.lbl_lcd_telemetry.setText(
+                "48 kHz  │  LAT: -- ms  │  DSP: -- ms  │  NR: 0.0 dB  │  AEC: STANDBY  │  DIST: PERTO  │  STANDBY"
+            )
             return
 
         m = self.engine.metrics
@@ -1836,29 +1857,26 @@ class PenoisaMainWindow(QMainWindow):
         self.spectrum.update_spectra(m.input_spectrum, m.output_spectrum, notch_freqs=notches)
 
         lat = self.engine.estimated_latency_ms()
-        self.pill_latency.setText(f"Latência: ~{lat:.0f} ms")
-        self.pill_dsp.setText(f"DSP: {m.process_ms:.2f} ms ({m.cpu_load_pct:.0f}%)")
-        self.pill_nr.setText(f"Redução: -{m.noise_reduction_db:.1f} dB")
         if self.profile.denoiser.aec_enabled:
-            if m.aec_far_active:
-                self.pill_aec.setText(f"AEC: -{m.aec_erle_db:.1f} dB")
-            else:
-                self.pill_aec.setText("AEC: ON")
+            aec_txt = f"-{m.aec_erle_db:.0f}dB" if m.aec_far_active else "ON"
         else:
-            self.pill_aec.setText("AEC: OFF")
+            aec_txt = "OFF"
 
         if self.profile.voice_chain.distance_comp_enabled and not self.profile.bypass:
-            self.pill_dist.setText(f"Dist: {m.distance_label} ({m.distance_gain_db:+.1f} dB)")
+            dist_txt = f"{m.distance_label.upper()} ({m.distance_gain_db:+.1f}dB)"
         else:
-            self.pill_dist.setText("Dist: OFF")
-        if self.profile.bypass:
-            self.pill_gate.setText("BYPASS")
-            self.pill_gate.setStyleSheet(
-                'background:#4d2d00; border:1px solid #f59e0b; border-radius:6px; padding:4px 9px; color:#fbbf24; font-family:Consolas; font-size:11px;'
-            )
+            dist_txt = "OFF"
+
+        if self.profile.muted:
+            state_txt = "MUTADO"
+        elif self.profile.bypass:
+            state_txt = "BYPASS"
+        elif m.vad_prob is not None:
+            state_txt = f"VAD {m.vad_prob:.0%}"
         else:
-            gate_txt = "VOZ" if m.gate_open else "SILÊNCIO"
-            if m.vad_prob is not None:
-                gate_txt = f"VAD {m.vad_prob:.0%}"
-            self.pill_gate.setText(gate_txt)
-            self.pill_gate.setStyleSheet("")
+            state_txt = "VOZ" if m.gate_open else "SILÊNCIO"
+
+        self.lbl_lcd_telemetry.setText(
+            f"48 kHz  │  LAT ~{lat:.0f}ms  │  DSP {m.process_ms:.2f}ms ({m.cpu_load_pct:.0f}%)  │  "
+            f"NR -{m.noise_reduction_db:.1f}dB  │  AEC {aec_txt}  │  DIST {dist_txt}  │  {state_txt}"
+        )

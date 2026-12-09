@@ -193,6 +193,9 @@ def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
     assert win.mascot_stage._mode == "mute"
     win._on_global_hotkey("toggle:mute")
     assert win.profile.muted is False
+    assert win.tabs.isHidden() is True
+    win.btn_advanced_drawer.setChecked(True)
+    assert win.tabs.isHidden() is False
     win.tabs.setCurrentIndex(3)
     win._update_telemetry()
     assert win.mascot_stage._mode == "edm"

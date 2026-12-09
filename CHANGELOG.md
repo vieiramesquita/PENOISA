@@ -3,6 +3,16 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.7.0] - 2026-12-08
+
+### Changed
+- **Neo-Winamp / WMP 2000s Hi-Fi Deck Redesign (`theme.py`, `meters.py`, `mascot_widget.py`, `main_window.py`):**
+  - Brushed dark gunmetal 3D-beveled chassis, glossy Aqua/WMP-style sculpted buttons, chrome porthole bezel around Penosa, and recessed phosphor-glass LCD bar.
+  - Classic **Winamp segmented LED spectrum analyzer** (32 columns × 14 LED rows with green → neon-accent → red gradient and gravity peak-hold caps) + segmented LED VU meters.
+  - **Collapsible `⚙ Configurações Avançadas` drawer** (collapsed by default for a clean, compact deck; expands smoothly to reveal all 5 advanced tabs).
+  - Fixed squashed/overlapping Soundboard pads with fixed comfortable height (`38px`) and crisp spacing.
+  - Fixed Qt mnemonic underscores (`&` → `&&`) in tab titles and replaced clipped header pills with a single clean monospace LCD telemetry strip.
+
 ## [0.6.1] - 2026-12-08
 
 ### Added
