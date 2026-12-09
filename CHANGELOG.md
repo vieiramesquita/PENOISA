@@ -3,6 +3,14 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.8.1] - 2026-12-09
+
+### Changed
+- **Smooth Dual-Curve Spectrum Analyzer (`penoisa/ui/meters.py`):**
+  - Replaced segmented spectrum bars with two silky-smooth Catmull-Rom cubic spline curves (**Raw Mic** in translucent amber vs. **PENOISA** in mode-synced neon glow with gradient fill).
+  - Added gentle spatial (`[0.22, 0.56, 0.22]`) and asymmetric temporal smoothing (fast attack, fluid release) + subtle horizontal dB grid lines inside the glass LCD frame.
+  - Updated legend icon (`— PENOISA`) across all 5 languages and refreshed the official GitHub screenshot (`docs/screenshot.png`).
+
 ## [0.8.0] - 2026-12-08
 
 ### Added
