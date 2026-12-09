@@ -15,6 +15,7 @@ binaries = []
 hiddenimports = [
     "penoisa",
     "penoisa.__main__",
+    "penoisa.i18n",
     "penoisa.paths",
     "penoisa.platform_info",
     "penoisa.system_integration",

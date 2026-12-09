@@ -16,6 +16,10 @@
   <img src="https://img.shields.io/badge/VRAM-0%20MB-a855f7?style=for-the-badge" alt="0 MB VRAM" />
 </p>
 
+<p align="center">
+  <img src="docs/screenshot.png" width="900" alt="PENOISA Desktop Interface — 48 kHz Neo-Winamp Hi-Fi Deck" />
+</p>
+
 ---
 
 ## Meet Penosa 🐔🎧 (14 Dedicated Live-Reactive Avatars)
