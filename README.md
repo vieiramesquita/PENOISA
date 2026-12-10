@@ -78,6 +78,8 @@ Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com
 - **`PENOISA-v0.8.2-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
 
 > **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
+>
+> **Can't find `CABLE Output (VB-Audio Virtual Cable)`?** Make sure you extract the downloaded `.zip`, right-click **`VBCABLE_Setup_x64.exe`** → **Run as Administrator** → **Install Driver**, and **reboot Windows** so the virtual audio driver is loaded.
 
 ---
 
