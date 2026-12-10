@@ -179,10 +179,12 @@ class InputPipeline(BaseAudioPipeline):
                 y = self.aec.process(x, far_end, strength=prof.denoiser.aec_strength)
                 aec_db = self.aec.last_erle_db
                 aec_active = self.aec.far_end_active
+                aec_echo_dom = self.aec.echo_dominant
             else:
                 y = x
                 aec_db = 0.0
                 aec_active = False
+                aec_echo_dom = False
 
             # 1. Learned room/USB tonal hum notches
             y = self.notches.process(y) if prof.denoiser.use_calibration_notches else y
@@ -194,11 +196,15 @@ class InputPipeline(BaseAudioPipeline):
             vad = self.denoiser.last_vad_prob
 
             # 2b. Adaptive Distance / Reclined-Chair Auto-Leveler & Proximity Restore (post-denoiser!)
+            # Strictly freeze boost whenever AEC detects far-end-only bleed so residual echo is NEVER amplified!
             if prof.voice_chain.enabled and prof.voice_chain.distance_comp_enabled:
-                y = self.distance.process(y, prof.voice_chain, vad_prob=vad)
+                y = self.distance.process(y, prof.voice_chain, vad_prob=vad, freeze_boost=aec_echo_dom)
 
-            # 3. Broadcast vocal chain (HPF, EQ, De-Esser, Gate, Compressor, Limiter)
-            y = self.voice_chain.process(y, prof.voice_chain, vad_prob=vad)
+            # 3. Broadcast vocal chain (HPF, EQ, De-Esser, Echo-Aware Gate, Compressor, Limiter)
+            echo_gate_boost = (16.0 * prof.denoiser.aec_strength) if aec_echo_dom else 0.0
+            y = self.voice_chain.process(
+                y, prof.voice_chain, vad_prob=vad, echo_gate_boost_db=echo_gate_boost
+            )
             gr_db = self.voice_chain.gain_reduction_db
             gate_open = self.voice_chain.gate_open
 

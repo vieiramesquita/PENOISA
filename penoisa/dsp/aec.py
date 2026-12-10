@@ -1,7 +1,14 @@
-"""Real-time Frequency-Domain Adaptive Filter (FDAF) Acoustic Echo Canceller + Residual Echo Suppressor.
+"""Real-time Partitioned FDAF Acoustic Echo Canceller + Spectral Wiener Residual Echo Suppressor.
 
-Cancels speaker/headphone bleed (Discord voices, game audio, music) picked up by a sensitive microphone
-using the real-time far-end loopback reference signal.
+Cancels speaker/headphone bleed (Discord voices, game audio, music) picked up by a sensitive
+microphone using the real-time far-end loopback reference signal:
+  - 20-partition overlap-save FDAF NLMS (~213 ms echo tail at 48 kHz)
+  - 1-frame causal mic alignment cushion (tolerates up to ~10 ms of WASAPI loopback driver jitter)
+  - Adaptive acoustic-coupling tracker & double-talk detector (DTD)
+  - Frequency-domain Spectral Wiener Residual Echo Suppressor (handles nonlinear speaker/headphone
+    distortion and late room reverberation tails with zero musical noise)
+  - Exports `far_end_active` (with reverb hangover) and `echo_dominant` so downstream
+    DistanceCompensator and NoiseGate never boost residual echo.
 """
 
 from __future__ import annotations
@@ -12,29 +19,32 @@ import numpy as np
 
 
 class AcousticEchoCanceller:
-    """Partitioned Frequency-Domain NLMS AEC + Double-Talk-safe Residual Echo Suppressor.
+    """Partitioned Frequency-Domain NLMS AEC + Spectral Wiener Residual Echo Suppressor.
 
-    Processes 48 kHz mono blocks (e.g., 480 samples = 10 ms) in < 0.4 ms CPU using vectorized rFFT.
-    Covers ~106 ms of acoustic + audio-driver echo tail across 10 overlap-save partitions.
+    Processes 48 kHz mono blocks (e.g., 480 samples = 10 ms) in < 0.7 ms CPU using vectorized rFFT.
+    Covers ~213 ms of acoustic + audio-driver echo tail across 20 overlap-save partitions.
     """
 
     def __init__(
         self,
         sample_rate: int = 48000,
         block_len: int = 512,
-        n_partitions: int = 10,
+        n_partitions: int = 20,
     ) -> None:
         self.sample_rate = sample_rate
         self.L = block_len
-        self.N = block_len * 2  # 1024-pt overlap-save FFT
+        self.N = block_len * 2  # 1024-pt overlap-save / overlap-add FFT
         self.n_bins = self.N // 2 + 1
-        self.P = n_partitions  # 10 * 512 = 5120 samples (~106.7 ms echo tail)
+        self.P = n_partitions  # 20 * 512 = 10240 samples (~213.3 ms echo tail)
 
         # Input/output framing buffers so any callback block_size (e.g., 480) works cleanly
         self._mic_in = np.zeros(0, dtype=np.float32)
         self._far_in = np.zeros(0, dtype=np.float32)
         self._out_buf = np.zeros(0, dtype=np.float32)
         self._primed = False
+
+        # 1-frame causal alignment buffer on mic so slight loopback jitter never becomes non-causal
+        self._mic_delay = np.zeros(self.L, dtype=np.float64)
 
         # Overlap-save history for far-end (1024 samples sliding by 512)
         self._far_prev = np.zeros(self.L, dtype=np.float64)
@@ -43,103 +53,200 @@ class AcousticEchoCanceller:
         self._W = np.zeros((self.P, self.n_bins), dtype=np.complex128)
         self._power = np.full(self.n_bins, 1e-4, dtype=np.float64)
 
-        # Smooth envelopes for Residual Echo Suppressor (RES) + Double-Talk Detector (DTD)
+        # STFT (50% overlap sqrt-Hann) state for smooth Spectral Wiener Residual Echo Suppressor
+        self._win = np.sqrt(np.hanning(self.N + 1)[:-1]).astype(np.float64)
+        self._e_prev = np.zeros(self.L, dtype=np.float64)
+        self._y_prev = np.zeros(self.L, dtype=np.float64)
+        self._ola_prev = np.zeros(self.L, dtype=np.float64)
+        self._far_psd = np.zeros(self.n_bins, dtype=np.float64)
+        self._res_gain_bins = np.ones(self.n_bins, dtype=np.float64)
+
+        # Smooth envelopes, adaptive acoustic coupling estimate & hangover timers
         self._far_env = 0.0
         self._mic_env = 0.0
-        self._res_gain = 1.0
+        self._echo_coupling = 0.18  # Initial estimate of speaker->mic bleed gain (adapts online)
+        self._far_hangover_frames = 0
+        self._dtd_hold_frames = 0
+        self._broadband_gain = 1.0
+
+        # Telemetry & downstream echo-awareness flags
         self.last_erle_db: float = 0.0
         self.far_end_active: bool = False
+        self.echo_dominant: bool = False
 
     def reset(self) -> None:
         self._mic_in = np.zeros(0, dtype=np.float32)
         self._far_in = np.zeros(0, dtype=np.float32)
         self._out_buf = np.zeros(0, dtype=np.float32)
         self._primed = False
+        self._mic_delay.fill(0.0)
         self._far_prev.fill(0.0)
         self._X.fill(0.0)
         self._W.fill(0.0)
         self._power.fill(1e-4)
+        self._e_prev.fill(0.0)
+        self._y_prev.fill(0.0)
+        self._ola_prev.fill(0.0)
+        self._far_psd.fill(0.0)
+        self._res_gain_bins.fill(1.0)
         self._far_env = 0.0
         self._mic_env = 0.0
-        self._res_gain = 1.0
+        self._echo_coupling = 0.18
+        self._far_hangover_frames = 0
+        self._dtd_hold_frames = 0
+        self._broadband_gain = 1.0
         self.last_erle_db = 0.0
         self.far_end_active = False
+        self.echo_dominant = False
 
     def _process_frame(self, mic_frame: np.ndarray, far_frame: np.ndarray, strength: float) -> np.ndarray:
-        """Process one L-sample (512) frame with Partitioned FDAF + Residual Echo Suppression."""
-        x_block = np.concatenate([self._far_prev, far_frame.astype(np.float64, copy=False)])
-        self._far_prev = far_frame.astype(np.float64, copy=True)
-        d = mic_frame.astype(np.float64, copy=False)
+        """Process one L-sample (512) frame with Partitioned FDAF + Spectral Wiener RES."""
+        # Align mic by 1 frame (10.7 ms) so speaker loopback jitter never makes acoustic echo non-causal
+        d = self._mic_delay.copy()
+        self._mic_delay = mic_frame.astype(np.float64, copy=True)
 
-        far_rms = float(np.sqrt(np.mean(far_frame.astype(np.float64) ** 2) + 1e-12))
+        far_f64 = far_frame.astype(np.float64, copy=False)
+        x_block = np.concatenate([self._far_prev, far_f64])
+        self._far_prev = far_f64.copy()
+
+        far_rms = float(np.sqrt(np.mean(far_f64 * far_f64) + 1e-12))
         mic_rms = float(np.sqrt(np.mean(d * d) + 1e-12))
-        self._far_env = 0.72 * self._far_env + 0.28 * far_rms
-        self._mic_env = 0.72 * self._mic_env + 0.28 * mic_rms
+
+        # Fast attack / reverb-tail release envelope on far-end (tracks room echo energy)
+        self._far_env = (
+            0.55 * self._far_env + 0.45 * far_rms
+            if far_rms > self._far_env
+            else 0.88 * self._far_env + 0.12 * far_rms
+        )
+        self._mic_env = 0.70 * self._mic_env + 0.30 * mic_rms
 
         far_db = 20.0 * math.log10(max(self._far_env, 1e-7))
-        self.far_end_active = far_db > -52.0
+        if far_db > -56.0:
+            # ~213 ms hangover covers late room reverberation after remote speaker stops talking
+            self._far_hangover_frames = 20
+        elif self._far_hangover_frames > 0:
+            self._far_hangover_frames -= 1
+        self.far_end_active = self._far_hangover_frames > 0
 
         # Shift partition delay line and insert newest far-end spectrum
         self._X[1:] = self._X[:-1]
         self._X[0] = np.fft.rfft(x_block)
 
-        # Predict acoustic echo in frequency domain: Y = sum_p W[p] * X[p]
+        # Stage 1: Linear Partitioned FDAF echo prediction: Y = sum_p W[p] * X[p]
         Y = np.sum(self._W * self._X, axis=0)
         y_time = np.fft.irfft(Y, n=self.N)[self.L :]  # valid second half (overlap-save)
 
         # Linear echo cancellation error: e = mic - estimated_echo
         e = d - y_time
 
-        # Update far-end spectral power estimate
+        # Update far-end spectral power estimate (with reverb decay across partitions)
         inst_pow = np.sum(np.abs(self._X) ** 2, axis=0)
-        self._power = 0.85 * self._power + 0.15 * inst_pow
+        self._power = 0.84 * self._power + 0.16 * inst_pow
 
-        # Double-Talk Detector (DTD): pause or slow NLMS adaptation when near-end speech dominates
+        # Compute RMS energies & Double-Talk Detector (DTD)
         e_rms = float(np.sqrt(np.mean(e * e) + 1e-12))
         y_rms = float(np.sqrt(np.mean(y_time * y_time) + 1e-12))
-        is_double_talk = (mic_rms > 0.045) and (mic_rms > self._far_env * 1.15)
 
-        if self.far_end_active and not is_double_talk:
-            # Constrained FDAF weight update (mu scaled by stability & strength)
-            mu = 0.35 + 0.25 * strength
+        # Expected linear+nonlinear bleed ceiling given current far-end level and learned coupling
+        expected_bleed = self._far_env * max(self._echo_coupling * 1.45, 0.12)
+        linear_erle_ratio = mic_rms / (e_rms + 1e-7)
+
+        # Near-end speech (double-talk) is likely when mic/error strongly exceeds predicted echo & coupling
+        near_energy_trigger = (
+            (e_rms > max(0.032, expected_bleed * 1.65))
+            and (e_rms > y_rms * 1.25)
+            and (linear_erle_ratio < 1.8)
+        )
+        strong_near_override = mic_rms > max(0.085, self._far_env * max(self._echo_coupling * 3.0, 0.90))
+        if near_energy_trigger or strong_near_override:
+            self._dtd_hold_frames = 8  # ~85 ms smooth near-end hold so syllables don't chop
+        elif self._dtd_hold_frames > 0:
+            self._dtd_hold_frames -= 1
+        is_double_talk = self._dtd_hold_frames > 0
+
+        # Adapt FDAF linear filter weights only when far-end is active and user isn't dominating
+        if far_db > -58.0 and not is_double_talk:
+            mu = 0.42 + 0.30 * strength
             e_pad = np.concatenate([np.zeros(self.L, dtype=np.float64), e])
             E = np.fft.rfft(e_pad)
-            norm = self._power + 1e-3
+            norm = self._power + 2e-4
             grad = np.conj(self._X) * (E / norm)[None, :]
             # Gradient constraint: zero out second half in time domain to prevent circular aliasing
             g_time = np.fft.irfft(grad, n=self.N, axis=1)
             g_time[:, self.L :] = 0.0
             grad_constrained = np.fft.rfft(g_time, axis=1)
             self._W += mu * grad_constrained
-            # Gentle leakage prevents numerical drift
-            self._W *= 0.9995
+            self._W *= 0.9996
 
-        # Stage 2: Residual Echo Suppressor (handles nonlinear headphone/speaker bleed & room reverb tail)
-        target_gain = 1.0
+            # Online update of acoustic bleed coupling ratio (only when far-end is clearly audible)
+            if self._far_env > 0.012:
+                obs_coupling = float(np.clip(mic_rms / (self._far_env + 1e-6), 0.02, 0.85))
+                self._echo_coupling = 0.94 * self._echo_coupling + 0.06 * obs_coupling
+
+        # Stage 2: Spectral Wiener Residual Echo Suppressor (STFT 50% overlap-add)
+        e_win = np.concatenate([self._e_prev, e]) * self._win
+        y_win = np.concatenate([self._y_prev, y_time]) * self._win
+        self._e_prev = e.copy()
+        self._y_prev = y_time.copy()
+
+        E_spec = np.fft.rfft(e_win)
+        Y_spec = np.fft.rfft(y_win)
+
+        # Track reverberant far-end PSD (exponential tail models room reverb across ~180 ms)
+        X_win_pow = np.abs(self._X[0]) ** 2 * 0.25
+        self._far_psd = 0.84 * self._far_psd + 0.16 * X_win_pow
+
+        self.echo_dominant = self.far_end_active and (not is_double_talk) and (strength > 0.05)
+
         if self.far_end_active and strength > 0.05:
-            # Spectral echo-to-error ratio + time-domain bleed ratio
-            # If far-end is loud and mic residual is weak/echo-dominated, duck residual bleed smoothly
-            echo_dominance = y_rms / (e_rms + 1e-6)
-            bleed_ratio = self._far_env / (e_rms + 1e-6)
-            if echo_dominance > 0.55:
-                # Linear filter already found strong echo correlation -> suppress nonlinear residual
-                atten = min(0.88 * strength, 0.40 + 0.35 * min(echo_dominance, 2.0) * strength)
-                target_gain = max(1.0 - atten, 0.04)
-            elif bleed_ratio > (3.2 - 1.6 * strength) and e_rms < 0.035:
-                # Quiet headphone/speaker bleed while user isn't speaking into close-range mic
-                atten = min(0.90 * strength, 0.78 * strength)
-                target_gain = max(1.0 - atten, 0.05)
+            P_e = np.abs(E_spec) ** 2 + 1e-10
+            P_y = np.abs(Y_spec) ** 2
+            # Nonlinear speaker/headphone bleed + late room reverb PSD floor
+            nl_scale = (self._echo_coupling ** 2) * (0.45 + 1.15 * strength)
+            P_echo_est = (0.85 + 1.85 * strength) * P_y + nl_scale * self._far_psd
 
-        # Fast release when user starts talking (attack=8 ms), smooth ducking (35 ms)
-        alpha = 0.65 if target_gain > self._res_gain else 0.30
-        new_gain = self._res_gain + alpha * (target_gain - self._res_gain)
-        ramp = np.linspace(self._res_gain, new_gain, self.L, dtype=np.float64)
-        self._res_gain = new_gain
+            if is_double_talk:
+                # Gentle echo cleaning during double-talk to protect user's voice clarity
+                over_sub = 0.55 * strength
+                g_floor = 0.28
+            else:
+                # Aggressive spectral suppression when only remote speakers are talking
+                over_sub = 1.15 + 1.65 * strength
+                g_floor = max(0.015, 0.14 * (1.0 - 0.88 * strength))
 
-        out = e * ramp
+            raw_g = np.clip(1.0 - over_sub * (P_echo_est / P_e), g_floor, 1.0)
+            # 3-bin frequency smoothing removes metallic/musical artifacts
+            smooth_g = raw_g.copy()
+            smooth_g[1:-1] = 0.25 * raw_g[:-2] + 0.50 * raw_g[1:-1] + 0.25 * raw_g[2:]
+            # Asymmetric temporal smoothing: fast release if voice enters, smooth ducking on echo
+            a_bin = np.where(smooth_g > self._res_gain_bins, 0.72, 0.42)
+            self._res_gain_bins = self._res_gain_bins + a_bin * (smooth_g - self._res_gain_bins)
+        else:
+            # Release cleanly back to unity when speakers are silent
+            self._res_gain_bins = self._res_gain_bins + 0.65 * (1.0 - self._res_gain_bins)
+
+        # Reconstruct time-domain frame via overlap-add
+        out_win = np.fft.irfft(E_spec * self._res_gain_bins, n=self.N) * self._win
+        out_ola = self._ola_prev + out_win[: self.L]
+        self._ola_prev = out_win[self.L :].copy()
+
+        # Stage 3: Smooth echo-only comfort ducking when strictly far-end bleed remains
+        target_bb = 1.0
+        if self.echo_dominant:
+            # Extra broadband attenuation when residual is still below near-end voice threshold
+            res_rms = float(np.sqrt(np.mean(out_ola * out_ola) + 1e-12))
+            if res_rms < max(0.030, expected_bleed * 1.10):
+                target_bb = max(1.0 - 0.90 * strength, 0.04)
+
+        alpha_bb = 0.75 if target_bb > self._broadband_gain else 0.38
+        new_bb = self._broadband_gain + alpha_bb * (target_bb - self._broadband_gain)
+        bb_ramp = np.linspace(self._broadband_gain, new_bb, self.L, dtype=np.float64)
+        self._broadband_gain = new_bb
+
+        out = out_ola * bb_ramp
         out_rms = float(np.sqrt(np.mean(out * out) + 1e-12))
         erle = max(0.0, 20.0 * math.log10((mic_rms + 1e-7) / (out_rms + 1e-7)))
-        self.last_erle_db = 0.8 * self.last_erle_db + 0.2 * erle
+        self.last_erle_db = 0.78 * self.last_erle_db + 0.22 * erle
         return out.astype(np.float32, copy=False)
 
     def process(
@@ -152,6 +259,7 @@ class AcousticEchoCanceller:
         n = mic_audio.size
         if n == 0 or far_end_audio is None or far_end_audio.size == 0 or strength <= 0.01:
             self.far_end_active = False
+            self.echo_dominant = False
             self.last_erle_db = 0.0
             return mic_audio
 

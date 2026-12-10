@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.8.1-00d4ff?style=for-the-badge" alt="Version 0.8.1" />
+  <img src="https://img.shields.io/badge/version-0.8.2-00d4ff?style=for-the-badge" alt="Version 0.8.2" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20FR%20%7C%20ES%20%7C%20RU-f59e0b?style=for-the-badge" alt="5 Languages" />
@@ -74,8 +74,8 @@
 
 Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
 
-- **`PENOISA-v0.8.1-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
-- **`PENOISA-v0.8.1-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
+- **`PENOISA-v0.8.2-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
+- **`PENOISA-v0.8.2-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
 
 > **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
 
@@ -122,6 +122,7 @@ uv run pytest -v
 
 See the full release history in **[CHANGELOG.md](CHANGELOG.md)**.
 
+- **`v0.8.2`** — Major anti-bleed AEC overhaul: eliminated 70 ms loopback lag, upgraded AEC to 213 ms tail + Spectral Wiener RES + causal jitter cushion, and made Auto-Distance & Noise Gate echo-aware so residual Discord voices are never amplified.
 - **`v0.8.1`** — Replaced segmented bar spectrum with silky-smooth Catmull-Rom dual-curve neon analyzer (Raw Mic vs. PENOISA) with temporal smoothing and updated README screenshot.
 - **`v0.8.0`** — English set as default language with live 5-language UI switching (`EN`, `PT-BR`, `FR`, `ES`, `RU`) + official desktop screenshot.
 - **`v0.7.0`** — Neo-Winamp / WMP 2000s Hi-Fi Deck redesign, 32×14 segmented LED spectrum analyzer, fixed 3×4 Soundboard, and collapsible **Advanced Settings** drawer.

@@ -32,12 +32,19 @@ class WasapiLoopbackCapture:
         self._stream = None
         self._buf: collections.deque[np.ndarray] = collections.deque()
         self._buffered = 0
-        self._max_samples = block_size * 8  # ~80 ms cap
+        # Keep latency razor-tight (~20 ms max) so far_end NEVER lags behind mic echo (causal AEC!)
+        self._max_samples = block_size * 2
         self._lock = threading.Lock()
         self._last_cb_time = 0.0
         self._running = False
         self.device_name: str = ""
         self.last_error: str = ""
+
+    def flush(self) -> None:
+        """Discard queued loopback backlog so far-end stays time-aligned with live mic capture."""
+        with self._lock:
+            self._buf.clear()
+            self._buffered = 0
 
     @property
     def is_running(self) -> bool:
@@ -126,10 +133,24 @@ class WasapiLoopbackCapture:
 
         with self._lock:
             # WASAPI loopback pauses callbacks when Windows audio output is completely idle
-            if self._buffered == 0 or (time.monotonic() - self._last_cb_time) > 0.12:
+            if self._buffered == 0 or (time.monotonic() - self._last_cb_time) > 0.18:
                 self._buf.clear()
                 self._buffered = 0
                 return np.zeros(n, dtype=np.float32)
+
+            # Drop stale oldest audio if loopback clock ran ahead of mic clock (> 1.5 blocks),
+            # keeping far_end tightly synchronized with the newest speaker output.
+            max_keep = n + (n // 2)
+            while self._buffered > max_keep and len(self._buf) > 1:
+                excess = self._buffered - max_keep
+                head = self._buf[0]
+                if head.size <= excess:
+                    self._buf.popleft()
+                    self._buffered -= head.size
+                else:
+                    self._buf[0] = head[excess:]
+                    self._buffered -= excess
+                    break
 
             if self._buffered < n:
                 avail = np.concatenate(list(self._buf))

@@ -361,11 +361,13 @@ class PenoisaAudioEngine:
             self._out_stream.start()
             if self._mon_stream is not None:
                 self._mon_stream.start()
-            # Start WASAPI speaker loopback for real-time Acoustic Echo Cancellation on Windows
+            self._in_stream.start()
+            # Start WASAPI speaker loopback AFTER mic stream and flush any startup backlog
+            # so far-end reference is strictly synchronized with live mic capture (causal AEC).
             if WASAPI_LOOPBACK_AVAILABLE:
                 spk_name = monitor_dev.name if monitor_dev is not None else ""
                 self._loopback.start(speaker_name=spk_name)
-            self._in_stream.start()
+                self._loopback.flush()
             self._last_cb_monotonic = time.monotonic()
             self._stream_error_count = 0
             self._running = True

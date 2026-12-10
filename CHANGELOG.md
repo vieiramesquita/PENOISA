@@ -3,6 +3,16 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.8.2] - 2026-12-10
+
+### Fixed
+- **Major Acoustic Echo Cancellation (AEC) & Discord Bleed Overhaul (`loopback.py`, `aec.py`, `distance.py`, `voice_chain.py`, `pipeline.py`, `engine.py`):**
+  - **Fixed non-causal loopback lag (~70 ms backlog):** `WasapiLoopbackCapture` now caps buffer latency at ~20 ms, trims stale backlog automatically on clock drift, and flushes after the microphone stream starts so the far-end reference always arrives time-aligned with live mic capture.
+  - **Fixed Auto-Distance amplifying residual echo (+14 dB bug):** `DistanceCompensator` now freezes and drops positive boost immediately whenever AEC detects far-end-only bleed (`echo_dominant`), stopping residual Discord voices from ever being boosted back up to speaking volume.
+  - **Upgraded `AcousticEchoCanceller` (0.78 ms/block CPU):** doubled echo tail from 106 ms to **213 ms** (20 overlap-save partitions), added a **1-frame (10.7 ms) causal mic alignment cushion** (resilient to negative driver jitter), online acoustic-coupling tracking, improved Double-Talk Detection, and a **50%-overlap Spectral Wiener Residual Echo Suppressor (RES)** with 213 ms reverb hangover for nonlinear headphone/speaker bleed.
+  - **Echo-Aware Noise Gate:** dynamically raises the gate threshold and deepens the closed floor (`-54 dB`) during far-end-only bleed while keeping instant 4 ms attack when the user speaks.
+  - Added 3 regression tests covering 135 ms nonlinear bleed, negative loopback jitter, full-pipeline bleed blocking without Auto-Distance boost, and loopback backlog trimming (`36/36` passing).
+
 ## [0.8.1] - 2026-12-09
 
 ### Changed

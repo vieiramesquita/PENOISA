@@ -170,7 +170,13 @@ class VoiceChainProcessor:
         self._eq_sos = np.vstack([hpf, low, mid, high])
         self._eq_zi = np.zeros((self._eq_sos.shape[0], 2), dtype=np.float64)
 
-    def process(self, audio: np.ndarray, cfg: VoiceChainSettings, vad_prob: float | None = None) -> np.ndarray:
+    def process(
+        self,
+        audio: np.ndarray,
+        cfg: VoiceChainSettings,
+        vad_prob: float | None = None,
+        echo_gate_boost_db: float = 0.0,
+    ) -> np.ndarray:
         if not cfg.enabled or audio.size == 0:
             self.gain_reduction_db = 0.0
             self.gate_open = True
@@ -195,19 +201,21 @@ class VoiceChainProcessor:
                 excess = min((self._deess_env - 0.22) * 2.2, 0.80) * cfg.deesser_amount
                 x = x - excess * sib
 
-        # 3. Hysteresis Noise Gate with 160 ms hold time (prevents end-of-phrase chatter & residual bleed)
+        # 3. Hysteresis Noise Gate with 160 ms hold time & echo-aware adaptive threshold
         if cfg.gate_enabled:
             block_rms_db = 20.0 * math.log10(float(np.sqrt(np.mean(x * x) + 1e-12)))
-            open_thresh = cfg.gate_threshold_db
-            close_thresh = cfg.gate_threshold_db - 5.0  # 5 dB hysteresis
-            vad_open = vad_prob is not None and vad_prob > 0.45
+            echo_guard = max(float(echo_gate_boost_db), 0.0)
+            open_thresh = cfg.gate_threshold_db + echo_guard
+            close_thresh = open_thresh - (4.0 if echo_guard > 0.5 else 5.0)
+            # Do not let neural VAD reopen gate on leaked far-end speech while AEC reports echo_dominant
+            vad_open = (echo_guard <= 0.5) and (vad_prob is not None and vad_prob > 0.45)
 
             if block_rms_db >= open_thresh or vad_open:
                 self._gate_is_open = True
-                self._gate_hold_samples = int(self.sample_rate * 0.160)
+                self._gate_hold_samples = int(self.sample_rate * (0.090 if echo_guard > 0.5 else 0.160))
             elif self._gate_is_open:
                 if block_rms_db >= close_thresh:
-                    self._gate_hold_samples = int(self.sample_rate * 0.120)
+                    self._gate_hold_samples = int(self.sample_rate * (0.060 if echo_guard > 0.5 else 0.120))
                 else:
                     self._gate_hold_samples -= x.size
                     if self._gate_hold_samples <= 0:
@@ -215,9 +223,11 @@ class VoiceChainProcessor:
                         self._gate_hold_samples = 0
 
             self.gate_open = self._gate_is_open
-            target_gate = 1.0 if self._gate_is_open else 0.012  # -38 dB silent floor kills bleed cleanly
+            # Deeper -54 dB floor during far-end echo periods ensures zero residual bleed leaks into Discord
+            closed_floor = 0.002 if echo_guard > 0.5 else 0.012
+            target_gate = 1.0 if self._gate_is_open else closed_floor
             block_sec = x.size / self.sample_rate
-            tau = 0.004 if target_gate > self._gate_gain else 0.110
+            tau = 0.004 if target_gate > self._gate_gain else (0.045 if echo_guard > 0.5 else 0.110)
             alpha = 1.0 - math.exp(-block_sec / max(tau, 1e-4))
             new_gate = self._gate_gain + alpha * (target_gate - self._gate_gain)
             ramp = np.linspace(self._gate_gain, new_gate, x.size, dtype=np.float64)

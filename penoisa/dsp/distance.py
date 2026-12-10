@@ -65,6 +65,7 @@ class DistanceCompensator:
         audio: np.ndarray,
         cfg: VoiceChainSettings,
         vad_prob: float | None = None,
+        freeze_boost: bool = False,
     ) -> np.ndarray:
         if not cfg.distance_comp_enabled or audio.size == 0:
             self.applied_gain_db = 0.0
@@ -85,10 +86,10 @@ class DistanceCompensator:
         boxy_band, self._boxy_zi = signal.sosfilt(self._boxy_sos, x, zi=self._boxy_zi)
         clarity_band, self._clarity_zi = signal.sosfilt(self._clarity_sos, x, zi=self._clarity_zi)
 
-        # Speech Activity Detection (strictly prevents pumping gain during silence!)
+        # Speech Activity Detection (strictly prevents pumping gain during silence or far-end echo!)
         # Post-denoiser distant speech is typically between -46 dBFS and -10 dBFS.
         speech_floor_db = max(cfg.gate_threshold_db + 3.0, -48.0)
-        is_speech = rms_db >= speech_floor_db
+        is_speech = (not freeze_boost) and (rms_db >= speech_floor_db)
         if vad_prob is not None and vad_prob < 0.30 and rms_db < -34.0:
             is_speech = False
 
@@ -116,6 +117,12 @@ class DistanceCompensator:
             tau_dist = 0.22
             a_dist = 1.0 - math.exp(-block_sec / tau_dist)
             self._distance_score += a_dist * (est_dist - self._distance_score)
+        elif freeze_boost:
+            # Far-end speaker bleed detected: quickly drop positive boost back to 0 dB so residual
+            # echo from friends on Discord is NEVER amplified!
+            self._speech_hangover = 0
+            target_gain_db = min(self._gain_db, 0.0)
+            self._distance_score *= math.exp(-block_sec / 0.35)
         else:
             # FREEZE gain during silence — zero noise pumping!
             if self._speech_hangover > 0:
@@ -126,8 +133,8 @@ class DistanceCompensator:
                 target_gain_db = self._gain_db * math.exp(-block_sec / 4.5)
                 self._distance_score *= math.exp(-block_sec / 6.0)
 
-        # Smooth gain transition (fast cut if suddenly loud/close, smooth boost when leaning back)
-        tau_gain = 0.055 if target_gain_db < self._gain_db else 0.240
+        # Smooth gain transition (fast cut on echo or sudden loudness, smooth boost when leaning back)
+        tau_gain = 0.035 if freeze_boost else (0.055 if target_gain_db < self._gain_db else 0.240)
         alpha_gain = 1.0 - math.exp(-block_sec / max(tau_gain, 1e-4))
         new_gain_db = self._gain_db + alpha_gain * (target_gain_db - self._gain_db)
 

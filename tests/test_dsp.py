@@ -525,3 +525,96 @@ def test_i18n_all_five_languages_complete() -> None:
     set_language("invalid-code")
     assert get_language() == "en"
     assert preset_display_name("Studio Cristalino") == "Crystal Studio"
+
+
+def test_aec_long_delay_nonlinear_bleed_and_jitter_resilience() -> None:
+    from penoisa.dsp.aec import AcousticEchoCanceller
+
+    rng = np.random.default_rng(123)
+    n_blocks = 220
+    n_tot = BLOCK * n_blocks
+
+    # Speech-like harmonic far-end (simulating a friend talking loudly on Discord)
+    t = np.arange(n_tot, dtype=np.float64) / SR
+    f0 = 145.0 + 35.0 * np.sin(2.0 * np.pi * 3.5 * t)
+    ph = 2.0 * np.pi * np.cumsum(f0) / SR
+    env = 0.5 + 0.5 * np.sin(2.0 * np.pi * 2.2 * t)
+    far = (env * (0.22 * np.sin(ph) + 0.12 * np.sin(2 * ph) + 0.08 * np.sin(3 * ph)) + rng.normal(0, 0.02, n_tot)).astype(np.float32)
+
+    # 1. Long 135 ms speaker+room delay + nonlinear tanh speaker distortion + multi-tap reverb
+    delay_135 = int(0.135 * SR)
+    delay_170 = int(0.170 * SR)
+    bleed = np.zeros(n_tot, dtype=np.float32)
+    bleed[delay_135:] += 0.22 * np.tanh(1.6 * far[:-delay_135]).astype(np.float32)
+    bleed[delay_170:] += 0.07 * far[:-delay_170]
+
+    aec = AcousticEchoCanceller(sample_rate=SR)
+    outs = [aec.process(bleed[i * BLOCK : (i + 1) * BLOCK], far[i * BLOCK : (i + 1) * BLOCK], strength=0.80) for i in range(n_blocks)]
+    in_rms = float(np.sqrt(np.mean(bleed[BLOCK * 130 :] ** 2)))
+    out_rms = float(np.sqrt(np.mean(np.concatenate(outs[130:]) ** 2)))
+    erle_db = 20.0 * np.log10((in_rms + 1e-7) / (out_rms + 1e-7))
+    assert erle_db > 18.0, f"Expected >18 dB suppression on 135 ms nonlinear bleed, got {erle_db:.1f} dB"
+
+    # 2. Slight negative loopback jitter (-6 ms: loopback arrives 6 ms late vs mic)
+    jitter = int(0.006 * SR)
+    bleed_neg = np.zeros(n_tot, dtype=np.float32)
+    bleed_neg[:-jitter] = 0.20 * far[jitter:]
+    aec2 = AcousticEchoCanceller(sample_rate=SR)
+    outs2 = [aec2.process(bleed_neg[i * BLOCK : (i + 1) * BLOCK], far[i * BLOCK : (i + 1) * BLOCK], strength=0.80) for i in range(n_blocks)]
+    in_rms2 = float(np.sqrt(np.mean(bleed_neg[BLOCK * 130 : -jitter] ** 2)))
+    out_rms2 = float(np.sqrt(np.mean(np.concatenate(outs2[130:])[:-jitter] ** 2)))
+    erle_neg_db = 20.0 * np.log10((in_rms2 + 1e-7) / (out_rms2 + 1e-7))
+    assert erle_neg_db > 16.0, f"Expected >16 dB suppression under -6 ms jitter, got {erle_neg_db:.1f} dB"
+
+
+def test_full_pipeline_blocks_discord_bleed_without_distance_boost_and_passes_voice() -> None:
+    prof = default_profile_for_device("Fifine Test")
+    assert prof.preset_name == "Studio Cristalino"
+    assert prof.denoiser.aec_enabled is True
+    assert prof.voice_chain.distance_comp_enabled is True
+    pipe = InputPipeline(prof, sample_rate=SR)
+
+    n_blocks = 180
+    n_tot = BLOCK * n_blocks
+    t = np.arange(n_tot, dtype=np.float64) / SR
+    f0 = 160.0 + 30.0 * np.sin(2.0 * np.pi * 4.0 * t)
+    ph = 2.0 * np.pi * np.cumsum(f0) / SR
+    far = (0.28 * np.sin(ph) + 0.14 * np.sin(2 * ph) + 0.08 * np.sin(3 * ph)).astype(np.float32)
+
+    # Friend's loud voice bleeding from speakers into mic after 35 ms acoustic delay
+    delay = int(0.035 * SR)
+    bleed = np.zeros(n_tot, dtype=np.float32)
+    bleed[delay:] = 0.16 * np.tanh(1.5 * far[:-delay]).astype(np.float32)
+
+    outs = [pipe.process_block(bleed[i * BLOCK : (i + 1) * BLOCK], far_end=far[i * BLOCK : (i + 1) * BLOCK]) for i in range(n_blocks)]
+    tail_out = np.concatenate(outs[110:])
+    tail_db = 20.0 * np.log10(float(np.sqrt(np.mean(tail_out**2))) + 1e-9)
+    # DistanceCompensator must NOT pump +14 dB on leaked Discord speech, and final output must be quiet!
+    assert pipe.distance.applied_gain_db <= 1.0, f"DistanceCompensator amplified bleed: +{pipe.distance.applied_gain_db:.1f} dB"
+    assert tail_db < -46.0, f"Residual bleed leaked through full pipeline at {tail_db:.1f} dBFS"
+
+    # Now user starts speaking directly into mic while far-end is silent -> user voice must pass strong & clear
+    t_u = np.arange(BLOCK * 50, dtype=np.float64) / SR
+    user_voice = (0.22 * np.sin(2 * np.pi * 210.0 * t_u) + 0.10 * np.sin(2 * np.pi * 420.0 * t_u)).astype(np.float32)
+    silent_far = np.zeros_like(user_voice)
+    voice_outs = [pipe.process_block(user_voice[i * BLOCK : (i + 1) * BLOCK], far_end=silent_far[i * BLOCK : (i + 1) * BLOCK]) for i in range(50)]
+    voice_db = 20.0 * np.log10(float(np.sqrt(np.mean(np.concatenate(voice_outs[15:]) ** 2))) + 1e-9)
+    assert voice_db > -24.0, f"User near-end voice was attenuated too much: {voice_db:.1f} dBFS"
+
+
+def test_loopback_trims_stale_backlog_to_stay_realtime() -> None:
+    import time
+    from penoisa.audio.loopback import WasapiLoopbackCapture
+
+    lb = WasapiLoopbackCapture(sample_rate=SR, block_size=BLOCK)
+    lb._running = True
+    # Push 5 tagged blocks simulating startup backlog; read_block must return the newest audio, not 50ms-old data
+    with lb._lock:
+        for val in (1.0, 2.0, 3.0, 4.0, 5.0):
+            lb._buf.append(np.full(BLOCK, val, dtype=np.float32))
+            lb._buffered += BLOCK
+        lb._last_cb_time = time.monotonic()
+
+    got = lb.read_block(BLOCK)
+    assert got.size == BLOCK
+    assert float(np.mean(got)) >= 3.5, f"Loopback returned stale audio ({float(np.mean(got)):.2f}) instead of trimming backlog!"
