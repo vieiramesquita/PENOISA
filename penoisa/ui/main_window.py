@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from penoisa import __version__
 from penoisa.audio.devices import (
     AudioDeviceInfo,
     find_device_by_name,
@@ -174,7 +175,7 @@ class PenoisaMainWindow(QMainWindow):
 
     def __init__(self, allow_autostart_engine: bool = True) -> None:
         super().__init__()
-        self.setWindowTitle("PENOISA — Personal Noise Filtering & Audio Improvement")
+        self.setWindowTitle(f"PENOISA v{__version__} — Personal Noise Filtering & Audio Improvement")
         self.setMinimumSize(1020, 640)
         self.resize(1080, 675)
         self.setStyleSheet(DARK_STUDIO_QSS)
@@ -252,11 +253,24 @@ class PenoisaMainWindow(QMainWindow):
         header.setSpacing(8)
         title_box = QVBoxLayout()
         title_box.setSpacing(0)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(7)
         lbl_title = QLabel("PENOISA")
         lbl_title.setObjectName("TitleLabel")
+        self.lbl_version = QLabel(f"v{__version__}")
+        self.lbl_version.setToolTip(f"PENOISA v{__version__}")
+        self.lbl_version.setStyleSheet(
+            'font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; font-weight: 700; '
+            "color: #00d4ff; background-color: #0c1926; border: 1px solid #1e4b6b; "
+            "border-radius: 5px; padding: 1px 6px;"
+        )
+        title_row.addWidget(lbl_title)
+        title_row.addWidget(self.lbl_version, alignment=Qt.AlignmentFlag.AlignVCenter)
+        title_row.addStretch(1)
         self.lbl_sub = QLabel(t("subtitle"))
         self.lbl_sub.setObjectName("SubtitleLabel")
-        title_box.addWidget(lbl_title)
+        title_box.addLayout(title_row)
         title_box.addWidget(self.lbl_sub)
         header.addLayout(title_box)
         header.addStretch(1)
@@ -1021,7 +1035,7 @@ class PenoisaMainWindow(QMainWindow):
         menu.addAction(self.act_tray_quit)
 
         self.tray.setContextMenu(menu)
-        self.tray.setToolTip("PENOISA — Audio Engine")
+        self.tray.setToolTip(f"PENOISA v{__version__} — Audio Engine")
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 

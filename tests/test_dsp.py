@@ -157,10 +157,14 @@ def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(cfg_mod, "CUSTOM_PRESETS_FILE", tmp_path / "custom_presets.json")
 
     from PySide6.QtWidgets import QApplication
+    from penoisa import __version__
     from penoisa.ui.main_window import PenoisaMainWindow
 
     app = QApplication.instance() or QApplication([])
     win = PenoisaMainWindow(allow_autostart_engine=False)
+    # Version must be clearly displayed in header badge and window title
+    assert win.lbl_version.text() == f"v{__version__}"
+    assert f"v{__version__}" in win.windowTitle()
     # Default language must be English ('en')
     assert win.app_state.language == "en"
     assert "Start Engine" in win.btn_power.text()

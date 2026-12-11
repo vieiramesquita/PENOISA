@@ -3,6 +3,11 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.1.1] - 2026-12-11
+
+### Added
+- **Visible App Version in Desktop UI (`penoisa/ui/main_window.py`):** added a dynamic `vX.Y.Z` badge next to the `PENOISA` title in the top header bar, plus the active version in the window title bar and System Tray tooltip so users can always see which release they are running.
+
 ## [0.9.1] - 2026-12-10
 
 ### Fixed
