@@ -802,3 +802,48 @@ def test_budget_mic_auto_detection_and_rescue_preset() -> None:
         y = pipe.process_block(rng.normal(0.0, 0.08, size=BLOCK).astype(np.float32))
         assert y.shape == (BLOCK,)
         assert np.all(np.isfinite(y))
+
+
+def test_aec_earbuds_zero_bleed_never_injects_synthetic_echo() -> None:
+    """When wearing isolated earbuds (zero acoustic bleed), AEC must NEVER diverge or inject far_end into mic."""
+    from penoisa.dsp.aec import AcousticEchoCanceller
+
+    rng = np.random.default_rng(1)
+    aec = AcousticEchoCanceller(sample_rate=SR)
+    n_blocks = 300
+    n_tot = BLOCK * n_blocks
+    t = np.arange(n_tot, dtype=np.float64) / SR
+
+    # Loud friend speaking on Discord into earbuds
+    f_f0 = 130.0 + 30.0 * np.sin(2.0 * np.pi * 2.3 * t)
+    f_ph = 2.0 * np.pi * np.cumsum(f_f0) / SR
+    far = (0.35 * np.sin(f_ph) + 0.22 * np.sin(2 * f_ph) + 0.14 * np.sin(3 * f_ph)).astype(np.float32)
+
+    # User mic has laptop floor noise + user speaking in bursts, ZERO acoustic bleed from earbuds
+    u_f0 = 195.0 + 25.0 * np.sin(2.0 * np.pi * 3.1 * t)
+    u_ph = 2.0 * np.pi * np.cumsum(u_f0) / SR
+    user_speech = (0.12 * np.sin(u_ph) + 0.07 * np.sin(2 * u_ph)).astype(np.float32)
+    mic = rng.normal(0.0, 0.008, n_tot).astype(np.float32)
+    mic[BLOCK * 60 : BLOCK * 120] += user_speech[BLOCK * 60 : BLOCK * 120] * 0.45
+    mic[BLOCK * 180 : BLOCK * 260] += user_speech[BLOCK * 180 : BLOCK * 260]
+
+    outs = [aec.process(mic[i * BLOCK : (i + 1) * BLOCK], far[i * BLOCK : (i + 1) * BLOCK], strength=0.80) for i in range(n_blocks)]
+    y = np.concatenate(outs)
+
+    # 1. Echo confidence must stay near zero (recognizes isolated earbuds!)
+    assert aec._echo_confidence < 0.22, f"AEC falsely detected echo on isolated earbuds: {aec._echo_confidence:.2f}"
+    # 2. Output during user silence (blocks 130..175) must NOT exceed raw mic noise (zero synthetic echo!)
+    in_sil_rms = float(np.sqrt(np.mean(mic[BLOCK * 130 : BLOCK * 175] ** 2)))
+    out_sil_rms = float(np.sqrt(np.mean(y[BLOCK * 130 : BLOCK * 175] ** 2)))
+    assert out_sil_rms <= in_sil_rms * 1.05, f"AEC injected energy during earbuds silence: {out_sil_rms:.4f} vs {in_sil_rms:.4f}"
+    # 3. User speech during double-talk (blocks 190..255) must pass through cleanly without ducking
+    in_talk_rms = float(np.sqrt(np.mean(mic[BLOCK * 190 : BLOCK * 255] ** 2)))
+    out_talk_rms = float(np.sqrt(np.mean(y[BLOCK * 190 : BLOCK * 255] ** 2)))
+    assert out_talk_rms > in_talk_rms * 0.85, f"AEC attenuated user voice on earbuds: {out_talk_rms:.4f} vs {in_talk_rms:.4f}"
+    # 4. Zero meaningful correlation between output and friend's far-end speech
+    seg_y = y[BLOCK * 130 : BLOCK * 255]
+    seg_f = far[BLOCK * 130 : BLOCK * 255]
+    corr = float(np.max(np.abs(np.correlate(seg_y[:4800], seg_f[:4800], mode="valid")))) / (
+        float(np.linalg.norm(seg_y[:4800]) * np.linalg.norm(seg_f[:4800])) + 1e-9
+    )
+    assert corr < 0.08, f"AEC leaked friend's voice into earbuds output (corr={corr:.3f})!"

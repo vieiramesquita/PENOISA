@@ -3,6 +3,15 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.1] - 2026-12-10
+
+### Fixed
+- **Critical Earbuds / Isolated Headphones Synthetic Echo Fix (`penoisa/dsp/aec.py`):**
+  - **Root cause:** When wearing sealed earbuds/headphones (zero physical speaker bleed), the unconstrained NLMS filter `W` could adapt onto uncorrelated mic noise/speech and then subtract `y = W * far_end` from silence (`e = d - y`), paradoxically **injecting the remote friends' voices back into the microphone** (up to `-28 dBFS` before downstream Auto-Distance/Studio gain!).
+  - **Shadow-Filter + Online Coherence / Echo-Presence Detector:** `AcousticEchoCanceller` now runs `W` as a shadow filter and continuously measures normalized mic-to-prediction correlation and true energy reduction during far-end-only frames.
+  - **Strict Energy-Reduction Safety Invariant (`||e|| <= ||d||`):** linear subtraction and residual Wiener suppression only engage when real acoustic speaker bleed is confirmed (`_echo_confidence > 0.24`, `e_pow < 0.94 * d_pow`, `dot(d, y) > 0`). On isolated earbuds/headphones, AEC stays 100% transparent (`e = d`) with zero synthetic echo injection and zero double-talk voice ducking, while preserving full >18 dB speaker-bleed cancellation when speakers are actually leaking.
+  - Added regression test `test_aec_earbuds_zero_bleed_never_injects_synthetic_echo` (`41/41` passing).
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

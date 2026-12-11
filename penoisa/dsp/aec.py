@@ -65,6 +65,7 @@ class AcousticEchoCanceller:
         self._far_env = 0.0
         self._mic_env = 0.0
         self._echo_coupling = 0.18  # Initial estimate of speaker->mic bleed gain (adapts online)
+        self._echo_confidence = 0.0  # 0.0 = earbuds/isolated headphones (no bleed), 1.0 = active speaker bleed
         self._far_hangover_frames = 0
         self._dtd_hold_frames = 0
         self._broadband_gain = 1.0
@@ -92,6 +93,7 @@ class AcousticEchoCanceller:
         self._far_env = 0.0
         self._mic_env = 0.0
         self._echo_coupling = 0.18
+        self._echo_confidence = 0.0
         self._far_hangover_frames = 0
         self._dtd_hold_frames = 0
         self._broadband_gain = 1.0
@@ -132,29 +134,39 @@ class AcousticEchoCanceller:
         self._X[1:] = self._X[:-1]
         self._X[0] = np.fft.rfft(x_block)
 
-        # Stage 1: Linear Partitioned FDAF echo prediction: Y = sum_p W[p] * X[p]
+        # Stage 1: Shadow Partitioned FDAF echo prediction: Y = sum_p W[p] * X[p]
         Y = np.sum(self._W * self._X, axis=0)
         y_time = np.fft.irfft(Y, n=self.N)[self.L :]  # valid second half (overlap-save)
 
-        # Linear echo cancellation error: e = mic - estimated_echo
-        e = d - y_time
+        # Shadow linear cancellation error (used to measure true acoustic coupling before touching output!)
+        e_shadow = d - y_time
 
         # Update far-end spectral power estimate (with reverb decay across partitions)
         inst_pow = np.sum(np.abs(self._X) ** 2, axis=0)
         self._power = 0.84 * self._power + 0.16 * inst_pow
 
-        # Compute RMS energies & Double-Talk Detector (DTD)
-        e_rms = float(np.sqrt(np.mean(e * e) + 1e-12))
-        y_rms = float(np.sqrt(np.mean(y_time * y_time) + 1e-12))
+        # Measure true correlation & energy reduction between mic and predicted echo (Earbuds / Divergence Guard!)
+        d_pow = float(np.mean(d * d)) + 1e-12
+        y_pow = float(np.mean(y_time * y_time)) + 1e-12
+        e_sh_pow = float(np.mean(e_shadow * e_shadow)) + 1e-12
+        dot_dy = float(np.mean(d * y_time))
+        # Normalized positive correlation (0 if uncorrelated / earbuds, 0.3..0.98 if real speaker bleed)
+        corr_dy = max(0.0, dot_dy) / math.sqrt(d_pow * y_pow)
+        # Positive energy reduction fraction (>0 ONLY if subtracting y_time truly reduces mic energy!)
+        energy_drop = max(0.0, (d_pow - e_sh_pow) / d_pow)
+
+        # Compute RMS energies & Double-Talk Detector (DTD) before updating echo confidence
+        e_sh_rms = math.sqrt(e_sh_pow)
+        y_sh_rms = math.sqrt(y_pow)
 
         # Expected linear+nonlinear bleed ceiling given current far-end level and learned coupling
         expected_bleed = self._far_env * max(self._echo_coupling * 1.45, 0.12)
-        linear_erle_ratio = mic_rms / (e_rms + 1e-7)
+        linear_erle_ratio = mic_rms / (e_sh_rms + 1e-7)
 
         # Near-end speech (double-talk) is likely when mic/error strongly exceeds predicted echo & coupling
         near_energy_trigger = (
-            (e_rms > max(0.032, expected_bleed * 1.65))
-            and (e_rms > y_rms * 1.25)
+            (e_sh_rms > max(0.032, expected_bleed * 1.65))
+            and (e_sh_rms > y_sh_rms * 1.25)
             and (linear_erle_ratio < 1.8)
         )
         strong_near_override = mic_rms > max(0.085, self._far_env * max(self._echo_coupling * 3.0, 0.90))
@@ -164,30 +176,60 @@ class AcousticEchoCanceller:
             self._dtd_hold_frames -= 1
         is_double_talk = self._dtd_hold_frames > 0
 
-        # Adapt FDAF linear filter weights only when far-end is active and user isn't dominating
+        # Update online acoustic echo-presence confidence ONLY during far-end-only (non-double-talk) frames:
+        # - Rises smoothly when shadow filter genuinely predicts & cancels mic signal (real speaker bleed)
+        # - Stays at 0 on isolated earbuds/headphones where mic & far_end are uncorrelated!
+        if self.far_end_active and not is_double_talk and mic_rms > 0.002:
+            if corr_dy > 0.40 and energy_drop > 0.20:
+                target_conf = float(np.clip((corr_dy - 0.34) * 1.8 + energy_drop * 1.1, 0.0, 1.0))
+                self._echo_confidence = 0.84 * self._echo_confidence + 0.16 * target_conf
+            elif e_sh_pow >= d_pow * 0.96 or corr_dy < 0.26:
+                self._echo_confidence *= 0.86
+        elif not self.far_end_active:
+            # Hold learned acoustic coupling gently across pauses, slow drift down over ~4 s
+            self._echo_confidence *= 0.995
+
+        # CRITICAL SAFETY INVARIANT (Earbuds / Zero-Bleed Protection):
+        # Never subtract y_time if it would INCREASE signal energy (e_sh_pow >= d_pow) or if no
+        # real acoustic echo coupling is confirmed — mathematically impossible to inject fake echo!
+        if self._echo_confidence > 0.24 and e_sh_pow < d_pow * 0.94 and dot_dy > 0.0:
+            sub_blend = float(np.clip((self._echo_confidence - 0.20) / 0.35, 0.0, 1.0))
+            e = d - sub_blend * y_time
+            y_active = sub_blend * y_time
+        else:
+            e = d
+            y_active = np.zeros_like(d)
+
+        e_rms = float(np.sqrt(np.mean(e * e) + 1e-12))
+        y_rms = float(np.sqrt(np.mean(y_active * y_active) + 1e-12))
+
+        # Adapt shadow FDAF linear filter weights only when far-end is active and user isn't dominating
         if far_db > -58.0 and not is_double_talk:
-            mu = 0.42 + 0.30 * strength
-            e_pad = np.concatenate([np.zeros(self.L, dtype=np.float64), e])
+            mu = 0.40 + 0.28 * strength
+            e_pad = np.concatenate([np.zeros(self.L, dtype=np.float64), e_shadow])
             E = np.fft.rfft(e_pad)
-            norm = self._power + 2e-4
+            # Slightly stronger regularization prevents W from blowing up on silent/uncorrelated earbuds
+            norm = self._power + 8e-4
             grad = np.conj(self._X) * (E / norm)[None, :]
             # Gradient constraint: zero out second half in time domain to prevent circular aliasing
             g_time = np.fft.irfft(grad, n=self.N, axis=1)
             g_time[:, self.L :] = 0.0
             grad_constrained = np.fft.rfft(g_time, axis=1)
             self._W += mu * grad_constrained
-            self._W *= 0.9996
+            # Faster leaky decay whenever shadow filter isn't cancelling real echo (prevents drift on earbuds!)
+            leak = 0.9995 if (energy_drop > 0.05 and corr_dy > 0.22) else 0.975
+            self._W *= leak
 
-            # Online update of acoustic bleed coupling ratio (only when far-end is clearly audible)
-            if self._far_env > 0.012:
+            # Online update of acoustic bleed coupling ratio (only when real echo coupling is observed)
+            if self._far_env > 0.012 and self._echo_confidence > 0.20:
                 obs_coupling = float(np.clip(mic_rms / (self._far_env + 1e-6), 0.02, 0.85))
                 self._echo_coupling = 0.94 * self._echo_coupling + 0.06 * obs_coupling
 
         # Stage 2: Spectral Wiener Residual Echo Suppressor (STFT 50% overlap-add)
         e_win = np.concatenate([self._e_prev, e]) * self._win
-        y_win = np.concatenate([self._y_prev, y_time]) * self._win
+        y_win = np.concatenate([self._y_prev, y_active]) * self._win
         self._e_prev = e.copy()
-        self._y_prev = y_time.copy()
+        self._y_prev = y_active.copy()
 
         E_spec = np.fft.rfft(e_win)
         Y_spec = np.fft.rfft(y_win)
@@ -196,23 +238,26 @@ class AcousticEchoCanceller:
         X_win_pow = np.abs(self._X[0]) ** 2 * 0.25
         self._far_psd = 0.84 * self._far_psd + 0.16 * X_win_pow
 
-        self.echo_dominant = self.far_end_active and (not is_double_talk) and (strength > 0.05)
+        # Only activate residual suppression & downstream echo gating when real acoustic echo is present!
+        echo_active = self.far_end_active and (self._echo_confidence > 0.22) and (strength > 0.05)
+        self.echo_dominant = echo_active and (not is_double_talk)
 
-        if self.far_end_active and strength > 0.05:
+        if echo_active:
+            eff_s = strength * float(np.clip(self._echo_confidence * 1.35, 0.0, 1.0))
             P_e = np.abs(E_spec) ** 2 + 1e-10
             P_y = np.abs(Y_spec) ** 2
             # Nonlinear speaker/headphone bleed + late room reverb PSD floor
-            nl_scale = (self._echo_coupling ** 2) * (0.45 + 1.15 * strength)
-            P_echo_est = (0.85 + 1.85 * strength) * P_y + nl_scale * self._far_psd
+            nl_scale = (self._echo_coupling ** 2) * (0.45 + 1.15 * eff_s)
+            P_echo_est = (0.85 + 1.85 * eff_s) * P_y + nl_scale * self._far_psd
 
             if is_double_talk:
                 # Gentle echo cleaning during double-talk to protect user's voice clarity
-                over_sub = 0.55 * strength
+                over_sub = 0.55 * eff_s
                 g_floor = 0.28
             else:
                 # Aggressive spectral suppression when only remote speakers are talking
-                over_sub = 1.15 + 1.65 * strength
-                g_floor = max(0.015, 0.14 * (1.0 - 0.88 * strength))
+                over_sub = 1.15 + 1.65 * eff_s
+                g_floor = max(0.015, 0.14 * (1.0 - 0.88 * eff_s))
 
             raw_g = np.clip(1.0 - over_sub * (P_echo_est / P_e), g_floor, 1.0)
             # 3-bin frequency smoothing removes metallic/musical artifacts
@@ -222,8 +267,8 @@ class AcousticEchoCanceller:
             a_bin = np.where(smooth_g > self._res_gain_bins, 0.72, 0.42)
             self._res_gain_bins = self._res_gain_bins + a_bin * (smooth_g - self._res_gain_bins)
         else:
-            # Release cleanly back to unity when speakers are silent
-            self._res_gain_bins = self._res_gain_bins + 0.65 * (1.0 - self._res_gain_bins)
+            # Release cleanly back to unity when speakers are silent OR user wears isolated earbuds!
+            self._res_gain_bins = self._res_gain_bins + 0.75 * (1.0 - self._res_gain_bins)
 
         # Reconstruct time-domain frame via overlap-add
         out_win = np.fft.irfft(E_spec * self._res_gain_bins, n=self.N) * self._win
