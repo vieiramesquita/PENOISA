@@ -5,11 +5,11 @@
 <h1 align="center">PENOISA — Personal Noise Filtering & Audio Improvement</h1>
 
 <p align="center">
-  <b>SOTA 48 kHz Real-Time Noise Filtering (Lightweight CPU, 0 MB VRAM) • Per-Microphone Acoustic Calibration • Anti-Bleed AEC • 12-Pad Voice FX Soundboard • Stereo Output & AutoEQ</b>
+  <b>SOTA 48 kHz Real-Time Noise Filtering (Lightweight CPU, 0 MB VRAM) • Studio Voice Restorer (Budget Mic → Studio) • Per-Microphone Acoustic Calibration • Anti-Bleed AEC • 13-Pad Voice FX Soundboard • Stereo Output & AutoEQ</b>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.8.2-00d4ff?style=for-the-badge" alt="Version 0.8.2" />
+  <img src="https://img.shields.io/badge/version-0.9.0-00d4ff?style=for-the-badge" alt="Version 0.9.0" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20FR%20%7C%20ES%20%7C%20RU-f59e0b?style=for-the-badge" alt="5 Languages" />
@@ -55,8 +55,13 @@
   - Learns stationary room noise floor and generates surgical notch filters for tonal hums (50/60 Hz, 120 Hz, 180 Hz, PC fans, USB coil whine).
 - **Auto-Distance ("Reclined Chair Mode"):**
   - Speech-gated auto-leveler (freezes in silence — zero noise pumping) + dynamic proximity restoration (restores vocal warmth at 150 Hz, trims room boxiness at 480 Hz, and lifts clarity at 3.2 kHz when you lean back from the mic).
-- **Broadcast Voice Chain:** High-Pass Filter, 3-band EQ, dynamic De-Esser, hysteresis Noise Gate (5 dB + 160 ms hold), soft-knee Compressor, Makeup Gain, and anti-clipping Limiter.
-- **12-Pad Real-Time Voice FX Soundboard:** `Crystal Studio` *(always default on launch)*, `Podcast / Broadcast`, `Ultra-Light (Eco)`, `Radio / Walkie-Talkie` (+ **Roger Beep**), `Robot / Android`, `Deep Cyborg`, `Megaphone`, `Anime Kawaii 🌸` (+6.5 st + airy female formant/shimmer), `Demon / Final Boss 😈` (sub-octave + cavern), `Astronaut / Apollo 🚀` (helmet + **2475 Hz Quindar Tone**), `Cave / Epic Echo 🎤`, and `Raw (Bypass)`.
+- **Studio Voice Restorer (Any Budget Mic → Broadcast Studio):**
+  - **STFT Spectral De-Reverb:** suppresses hollow "bathroom / empty room" reflections on omnidirectional laptop & webcam mics while keeping direct speech untouched.
+  - **Adaptive Studio Tone Matcher (Auto-EQ):** continuously learns your microphone's tonal flaws across 7 vocal bands (`85 Hz – 13.5 kHz`) and neutralizes nasal honk, cardboard boxiness, and muffled highs automatically.
+  - **Psychoacoustic Bandwidth Extender:** reconstructs missing chest warmth (`82–215 Hz`) and silky studio air (`5–14 kHz`, sibilance-protected) that cheap capsules physically fail to capture.
+  - **3-Band LR4 Broadcast Multiband Dynamics** + **C¹ Soft-Knee Limiter** + **Phase-Coherent LR4 De-Esser**.
+- **Broadcast Voice Chain:** High-Pass Filter, 3-band EQ, phase-coherent LR4 dynamic De-Esser, hysteresis Noise Gate (5 dB + 160 ms hold), soft-knee Compressor, Makeup Gain, and C¹ anti-clipping Limiter.
+- **13-Pad Real-Time Voice FX Soundboard:** `Crystal Studio` *(always default on launch)*, `Budget Mic Rescue 🛠`, `Podcast / Broadcast`, `Ultra-Light (Eco)`, `Radio / Walkie-Talkie` (+ **Roger Beep**), `Robot / Android`, `Deep Cyborg`, `Megaphone`, `Anime Kawaii 🌸` (+6.5 st + airy female formant/shimmer), `Demon / Final Boss 😈` (sub-octave + cavern), `Astronaut / Apollo 🚀` (helmet + **2475 Hz Quindar Tone**), `Cave / Epic Echo 🎤`, and `Raw (Bypass)`.
 - **Stereo Output Pipeline + AutoEQ (Electronic Music, Gaming & Calls):**
   - **Headphone / Speaker AutoEQ:** built-in Harman-inspired curves + `.txt` importer for AutoEQ.app / Equalizer APO `ParametricEQ.txt` files.
   - **Psychoacoustic Sub-Bass** (95–310 Hz harmonic punch), **Bass Mono (<130 Hz)**, **Mid/Side Stereo Widener**, 5-band stereo EQ, Bus Punch Compressor, and True-Peak Limiter.
@@ -74,8 +79,8 @@
 
 Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
 
-- **`PENOISA-v0.8.2-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
-- **`PENOISA-v0.8.2-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
+- **`PENOISA-v0.9.0-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
+- **`PENOISA-v0.9.0-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
 
 > **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
 >

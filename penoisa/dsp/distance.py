@@ -17,6 +17,7 @@ import numpy as np
 from scipy import signal
 
 from penoisa.config import VoiceChainSettings
+from penoisa.dsp.studio_enhancer import soft_knee_limit
 
 
 class DistanceCompensator:
@@ -172,10 +173,8 @@ class DistanceCompensator:
                 tighten = 1.0 - 0.32 * self._distance_score * cfg.distance_proximity_restore
                 y = y * max(tighten, 0.55)
 
-        # Soft safety protection before entering main broadcast compressor/limiter
-        peak = float(np.max(np.abs(y)))
-        if peak > 0.88:
-            y = 0.95 * np.tanh(y / 0.95)
+        # C1-continuous soft safety protection before entering main broadcast compressor/limiter
+        y = soft_knee_limit(y, ceiling=0.95, knee_ratio=0.78)
 
         self.applied_gain_db = new_gain_db
         self.distance_score = self._distance_score

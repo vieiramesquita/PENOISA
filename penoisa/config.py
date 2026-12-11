@@ -84,6 +84,17 @@ class VoiceFXSettings(BaseModel):
     pitch_semitones: float = Field(default=0.0, ge=-12.0, le=12.0)
 
 
+class StudioEnhancerSettings(BaseModel):
+    """Studio-grade vocal restoration for cheap, thin, boxy, or reverberant microphones."""
+
+    enabled: bool = True
+    dereverb_amount: float = Field(default=0.45, ge=0.0, le=1.0)
+    tone_match_amount: float = Field(default=0.60, ge=0.0, le=1.0)
+    warmth_amount: float = Field(default=0.45, ge=0.0, le=1.0)
+    clarity_air_amount: float = Field(default=0.45, ge=0.0, le=1.0)
+    multiband_polish: float = Field(default=0.45, ge=0.0, le=1.0)
+
+
 class PeripheralProfile(BaseModel):
     """Per-microphone saved configuration and learned noise fingerprint."""
 
@@ -94,6 +105,7 @@ class PeripheralProfile(BaseModel):
     muted: bool = False
     input_gain_db: float = Field(default=0.0, ge=-18.0, le=24.0)
     denoiser: DenoiserSettings = Field(default_factory=DenoiserSettings)
+    studio_enhancer: StudioEnhancerSettings = Field(default_factory=StudioEnhancerSettings)
     voice_chain: VoiceChainSettings = Field(default_factory=VoiceChainSettings)
     voice_fx: VoiceFXSettings = Field(default_factory=VoiceFXSettings)
     calibration: NoiseCalibration = Field(default_factory=NoiseCalibration)
@@ -269,13 +281,37 @@ def default_profile_for_device(device_name: str) -> PeripheralProfile:
     apply_preset(profile, "Studio Cristalino")
     if "fifine" in lower:
         # Mild proximity trim + sibilance control tailored for USB Fifine microphones
-        profile.voice_chain.low_gain_db = -2.0
+        profile.voice_chain.low_gain_db = -1.5
         profile.voice_chain.deesser_amount = 0.40
-    elif "xwf" in lower or "webcam" in lower or "camera" in lower:
-        profile.denoiser.atten_lim_db = 55.0
-        profile.voice_chain.hpf_hz = 105.0
-        profile.voice_chain.low_gain_db = 2.0
-        profile.voice_chain.high_gain_db = -1.0
+        profile.studio_enhancer.tone_match_amount = 0.45
+        profile.studio_enhancer.warmth_amount = 0.35
+    elif any(
+        tok in lower
+        for tok in (
+            "xwf",
+            "webcam",
+            "camera",
+            "realtek",
+            "headset",
+            "hands-free",
+            "bluetooth",
+            "array",
+            "laptop",
+            "internal",
+            "built-in",
+        )
+    ):
+        # Automatically engage stronger studio restoration for thin/boxy/roomy built-in or budget mics
+        profile.denoiser.atten_lim_db = 48.0
+        profile.voice_chain.hpf_hz = 90.0
+        profile.voice_chain.low_gain_db = 1.5
+        profile.voice_chain.high_gain_db = 1.0
+        profile.studio_enhancer.enabled = True
+        profile.studio_enhancer.dereverb_amount = 0.65
+        profile.studio_enhancer.tone_match_amount = 0.80
+        profile.studio_enhancer.warmth_amount = 0.65
+        profile.studio_enhancer.clarity_air_amount = 0.60
+        profile.studio_enhancer.multiband_polish = 0.65
 
     return profile
 
@@ -302,43 +338,94 @@ def save_profile(profile: PeripheralProfile) -> Path:
 
 BUILTIN_PRESETS: dict[str, dict] = {
     "Studio Cristalino": {
-        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 40.0},
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 38.0},
+        "studio_enhancer": {
+            "enabled": True,
+            "dereverb_amount": 0.45,
+            "tone_match_amount": 0.60,
+            "warmth_amount": 0.45,
+            "clarity_air_amount": 0.45,
+            "multiband_polish": 0.45,
+        },
         "voice_chain": {
             "enabled": True,
-            "hpf_hz": 85.0,
-            "low_gain_db": -1.5,
-            "mid_gain_db": 2.0,
+            "hpf_hz": 80.0,
+            "low_gain_db": 0.5,
+            "mid_gain_db": 1.5,
             "high_gain_db": 1.2,
             "deesser_amount": 0.35,
             "compressor_enabled": True,
             "comp_threshold_db": -20.0,
-            "comp_ratio": 3.0,
-            "makeup_gain_db": 3.5,
+            "comp_ratio": 2.8,
+            "makeup_gain_db": 3.0,
         },
         "voice_fx": {"mode": "clean", "mix": 1.0, "pitch_semitones": 0.0},
     },
-    "Podcast / Broadcast": {
-        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 45.0},
+    "Resgate Mic Precário": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 42.0},
+        "studio_enhancer": {
+            "enabled": True,
+            "dereverb_amount": 0.72,
+            "tone_match_amount": 0.88,
+            "warmth_amount": 0.72,
+            "clarity_air_amount": 0.68,
+            "multiband_polish": 0.72,
+        },
         "voice_chain": {
             "enabled": True,
-            "hpf_hz": 75.0,
-            "low_gain_db": 2.5,
-            "mid_gain_db": 2.2,
-            "high_gain_db": 2.0,
+            "hpf_hz": 82.0,
+            "low_gain_db": 1.5,
+            "mid_gain_db": 1.2,
+            "high_gain_db": 1.5,
+            "deesser_amount": 0.42,
+            "compressor_enabled": True,
+            "comp_threshold_db": -22.0,
+            "comp_ratio": 3.2,
+            "makeup_gain_db": 3.5,
+            "distance_comp_enabled": True,
+            "distance_max_boost_db": 16.0,
+            "distance_proximity_restore": 0.85,
+        },
+        "voice_fx": {"mode": "studio", "mix": 0.35, "pitch_semitones": 0.0},
+    },
+    "Podcast / Broadcast": {
+        "denoiser": {"backend": "deepfilternet3", "strength": 1.0, "atten_lim_db": 40.0},
+        "studio_enhancer": {
+            "enabled": True,
+            "dereverb_amount": 0.55,
+            "tone_match_amount": 0.70,
+            "warmth_amount": 0.68,
+            "clarity_air_amount": 0.55,
+            "multiband_polish": 0.65,
+        },
+        "voice_chain": {
+            "enabled": True,
+            "hpf_hz": 72.0,
+            "low_gain_db": 2.2,
+            "mid_gain_db": 1.8,
+            "high_gain_db": 1.8,
             "deesser_amount": 0.45,
             "compressor_enabled": True,
             "comp_threshold_db": -24.0,
-            "comp_ratio": 4.0,
-            "makeup_gain_db": 5.0,
+            "comp_ratio": 3.8,
+            "makeup_gain_db": 4.5,
         },
-        "voice_fx": {"mode": "studio", "mix": 1.0, "pitch_semitones": 0.0},
+        "voice_fx": {"mode": "studio", "mix": 0.65, "pitch_semitones": 0.0},
     },
     "Ultra-Leve (Eco)": {
         "denoiser": {"backend": "rnnoise", "strength": 1.0, "atten_lim_db": 35.0},
+        "studio_enhancer": {
+            "enabled": True,
+            "dereverb_amount": 0.30,
+            "tone_match_amount": 0.45,
+            "warmth_amount": 0.35,
+            "clarity_air_amount": 0.35,
+            "multiband_polish": 0.30,
+        },
         "voice_chain": {
             "enabled": True,
             "hpf_hz": 85.0,
-            "low_gain_db": -1.0,
+            "low_gain_db": 0.0,
             "mid_gain_db": 1.5,
             "high_gain_db": 1.0,
             "deesser_amount": 0.25,
@@ -522,6 +609,7 @@ BUILTIN_PRESETS: dict[str, dict] = {
     },
     "Cru (Bypass)": {
         "denoiser": {"backend": "off", "strength": 0.0},
+        "studio_enhancer": {"enabled": False},
         "voice_chain": {"enabled": False},
         "voice_fx": {"mode": "clean", "mix": 0.0, "pitch_semitones": 0.0},
     },
@@ -554,6 +642,7 @@ def save_profile_as_custom_preset(profile: PeripheralProfile, preset_name: str) 
     presets = load_custom_presets()
     presets[name] = {
         "denoiser": profile.denoiser.model_dump(),
+        "studio_enhancer": profile.studio_enhancer.model_dump(),
         "voice_chain": profile.voice_chain.model_dump(),
         "voice_fx": profile.voice_fx.model_dump(),
     }
@@ -586,6 +675,13 @@ def apply_preset(profile: PeripheralProfile, preset_name: str) -> PeripheralProf
         for k, v in spec["denoiser"].items():
             if hasattr(profile.denoiser, k):
                 setattr(profile.denoiser, k, v)
+    if "studio_enhancer" in spec:
+        for k, v in spec["studio_enhancer"].items():
+            if hasattr(profile.studio_enhancer, k):
+                setattr(profile.studio_enhancer, k, v)
+    else:
+        # Creative FX presets keep clean de-reverb/tone matching off by default unless specified
+        profile.studio_enhancer.enabled = False
     if "voice_chain" in spec:
         for k, v in spec["voice_chain"].items():
             if hasattr(profile.voice_chain, k):

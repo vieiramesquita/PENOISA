@@ -13,6 +13,7 @@ from penoisa.config import PeripheralProfile
 from penoisa.dsp.aec import AcousticEchoCanceller
 from penoisa.dsp.denoisers import DenoiserManager
 from penoisa.dsp.distance import DistanceCompensator
+from penoisa.dsp.studio_enhancer import StudioVoiceEnhancer
 from penoisa.dsp.voice_chain import CalibrationNotchBank, VoiceChainProcessor
 from penoisa.dsp.voice_fx import VoiceFXProcessor
 
@@ -72,6 +73,8 @@ class PipelineMetrics:
     distance_gain_db: float = 0.0
     distance_score: float = 0.0
     distance_label: str = "Perto"
+    dereverb_db: float = 0.0
+    tone_correction_db: float = 0.0
     comp_gain_reduction_db: float = 0.0
     gate_open: bool = True
     vad_prob: float | None = None
@@ -109,6 +112,7 @@ class InputPipeline(BaseAudioPipeline):
         self.aec = AcousticEchoCanceller(sample_rate=sample_rate)
         self.notches = CalibrationNotchBank(sample_rate=sample_rate)
         self.denoiser = DenoiserManager(sample_rate=sample_rate)
+        self.studio_enhancer = StudioVoiceEnhancer(sample_rate=sample_rate)
         self.distance = DistanceCompensator(sample_rate=sample_rate)
         self.voice_chain = VoiceChainProcessor(sample_rate=sample_rate)
         self.voice_fx = VoiceFXProcessor(sample_rate=sample_rate)
@@ -132,10 +136,15 @@ class InputPipeline(BaseAudioPipeline):
         """Preload active denoiser model before starting the live audio stream."""
         self.denoiser.preload(self.profile.denoiser.backend)
 
+    def reset_tone_profile(self) -> None:
+        """Reset only the adaptive microphone tone-matcher fingerprint."""
+        self.studio_enhancer.reset_tone_profile()
+
     def reset(self) -> None:
         self.aec.reset()
         self.notches.reset()
         self.denoiser.reset()
+        self.studio_enhancer.reset()
         self.distance.reset()
         self.voice_chain.reset()
         self.voice_fx.reset()
@@ -195,6 +204,16 @@ class InputPipeline(BaseAudioPipeline):
             nr_db = max(0.0, in_rms - denoised_rms)
             vad = self.denoiser.last_vad_prob
 
+            # 2a. Studio Voice Restorer (De-Reverb + Adaptive Tone Matcher + Warmth/Air Exciter + Multiband)
+            # Runs right after denoiser so compression/AGC never pumps up room reverb tails!
+            if prof.studio_enhancer.enabled:
+                y = self.studio_enhancer.process(
+                    y,
+                    prof.studio_enhancer,
+                    vad_prob=vad,
+                    freeze_adapt=aec_echo_dom,
+                )
+
             # 2b. Adaptive Distance / Reclined-Chair Auto-Leveler & Proximity Restore (post-denoiser!)
             # Strictly freeze boost whenever AEC detects far-end-only bleed so residual echo is NEVER amplified!
             if prof.voice_chain.enabled and prof.voice_chain.distance_comp_enabled:
@@ -236,6 +255,16 @@ class InputPipeline(BaseAudioPipeline):
         self.metrics.distance_gain_db = self.distance.applied_gain_db if not prof.bypass else 0.0
         self.metrics.distance_score = self.distance.distance_score if not prof.bypass else 0.0
         self.metrics.distance_label = self.distance.distance_label if not prof.bypass else "OFF"
+        self.metrics.dereverb_db = (
+            self.studio_enhancer.last_dereverb_db
+            if (not prof.bypass and not prof.muted and prof.studio_enhancer.enabled)
+            else 0.0
+        )
+        self.metrics.tone_correction_db = (
+            self.studio_enhancer.last_tone_correction_db
+            if (not prof.bypass and not prof.muted and prof.studio_enhancer.enabled)
+            else 0.0
+        )
         self.metrics.comp_gain_reduction_db = gr_db
         self.metrics.gate_open = gate_open
         self.metrics.vad_prob = vad

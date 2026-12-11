@@ -7,6 +7,7 @@ import numpy as np
 from scipy import signal
 
 from penoisa.config import VoiceChainSettings
+from penoisa.dsp.studio_enhancer import _lr4_highpass_sos, _lr4_lowpass_sos, soft_knee_limit
 
 
 def _db_to_lin(db: float) -> float:
@@ -124,12 +125,18 @@ class VoiceChainProcessor:
         self._eq_sos: np.ndarray | None = None
         self._eq_zi: np.ndarray | None = None
 
-        # De-esser sibilance detector (5.5 kHz - 9.5 kHz bandpass)
+        # Phase-coherent LR4 split-band De-Esser at 5.2 kHz (zero comb-filter notches!)
+        self._deess_lp_sos = _lr4_lowpass_sos(5200.0, sample_rate)
+        self._deess_hp_sos = _lr4_highpass_sos(5200.0, sample_rate)
+        self._deess_lp_zi = np.zeros((self._deess_lp_sos.shape[0], 2), dtype=np.float64)
+        self._deess_hp_zi = np.zeros((self._deess_hp_sos.shape[0], 2), dtype=np.float64)
+        # De-esser sibilance sidechain detector (5.5 kHz - 9.5 kHz bandpass)
         self._sib_sos = signal.butter(
             2, [5500.0, 9500.0], btype="bandpass", fs=sample_rate, output="sos"
         )
         self._sib_zi = np.zeros((self._sib_sos.shape[0], 2), dtype=np.float64)
         self._deess_env = 0.0
+        self._deess_gain = 1.0
 
         # Smooth gate (with 5 dB hysteresis + 160 ms hold) & compressor envelopes
         self._gate_gain = 1.0
@@ -145,8 +152,11 @@ class VoiceChainProcessor:
     def reset(self) -> None:
         if self._eq_sos is not None:
             self._eq_zi = np.zeros((self._eq_sos.shape[0], 2), dtype=np.float64)
+        self._deess_lp_zi = np.zeros((self._deess_lp_sos.shape[0], 2), dtype=np.float64)
+        self._deess_hp_zi = np.zeros((self._deess_hp_sos.shape[0], 2), dtype=np.float64)
         self._sib_zi = np.zeros((self._sib_sos.shape[0], 2), dtype=np.float64)
         self._deess_env = 0.0
+        self._deess_gain = 1.0
         self._gate_gain = 1.0
         self._gate_is_open = False
         self._gate_hold_samples = 0
@@ -189,17 +199,26 @@ class VoiceChainProcessor:
         if self._eq_sos is not None and self._eq_zi is not None:
             x, self._eq_zi = signal.sosfilt(self._eq_sos, x, zi=self._eq_zi)
 
-        # 2. Dynamic De-Esser (attenuates harsh 5.5-9.5 kHz sibilants only when present)
+        # 2. Phase-Coherent Split-Band LR4 Dynamic De-Esser (zero phase-comb notches!)
         if cfg.deesser_amount > 0.01:
             sib, self._sib_zi = signal.sosfilt(self._sib_sos, x, zi=self._sib_zi)
+            de_low, self._deess_lp_zi = signal.sosfilt(self._deess_lp_sos, x, zi=self._deess_lp_zi)
+            de_high, self._deess_hp_zi = signal.sosfilt(self._deess_hp_sos, x, zi=self._deess_hp_zi)
             sib_rms = float(np.sqrt(np.mean(sib * sib) + 1e-12))
             full_rms = float(np.sqrt(np.mean(x * x) + 1e-12))
-            # Smooth sibilance ratio
             ratio = sib_rms / (full_rms + 1e-6)
             self._deess_env = 0.65 * self._deess_env + 0.35 * ratio
             if self._deess_env > 0.22 and sib_rms > 0.008:
-                excess = min((self._deess_env - 0.22) * 2.2, 0.80) * cfg.deesser_amount
-                x = x - excess * sib
+                atten = min((self._deess_env - 0.22) * 2.2, 0.72) * cfg.deesser_amount
+                target_de_gain = max(1.0 - atten, 0.28)
+            else:
+                target_de_gain = 1.0
+            # Fast attack on sharp "S" bursts, smooth natural release
+            alpha_de = 0.68 if target_de_gain < self._deess_gain else 0.30
+            new_de_gain = self._deess_gain + alpha_de * (target_de_gain - self._deess_gain)
+            de_ramp = np.linspace(self._deess_gain, new_de_gain, x.size, dtype=np.float64)
+            self._deess_gain = new_de_gain
+            x = de_low + de_high * de_ramp
 
         # 3. Hysteresis Noise Gate with 160 ms hold time & echo-aware adaptive threshold
         if cfg.gate_enabled:
@@ -269,9 +288,7 @@ class VoiceChainProcessor:
             x = x * _db_to_lin(cfg.makeup_gain_db)
 
         ceiling = _db_to_lin(cfg.limiter_ceiling_db)
-        # Transparent below 85% ceiling, smooth tanh knee up to ceiling (zero digital clipping)
-        peak = float(np.max(np.abs(x)))
-        if peak > ceiling * 0.85:
-            x = ceiling * np.tanh(x / ceiling)
+        # C1-continuous transparent soft-knee limiter (zero discontinuity across threshold)
+        x = soft_knee_limit(x, ceiling=ceiling, knee_ratio=0.75)
 
         return np.clip(x, -1.0, 1.0).astype(np.float32, copy=False)

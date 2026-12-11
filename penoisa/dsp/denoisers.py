@@ -43,7 +43,8 @@ class SpectralPreCleaner:
     def __init__(self, n_fft: int = 512) -> None:
         self.n_fft = n_fft
         self.hop = n_fft // 2
-        self._win = np.hanning(n_fft).astype(np.float32)
+        # Exact COLA sqrt-Hann analysis + synthesis window (eliminates frame-edge buzz)
+        self._win = np.sqrt(np.hanning(n_fft + 1)[:-1]).astype(np.float32)
         self._in_buf = np.zeros(0, dtype=np.float32)
         self._prev_frame = np.zeros(self.hop, dtype=np.float32)
         self._ola_tail = np.zeros(self.hop, dtype=np.float32)
@@ -90,7 +91,7 @@ class SpectralPreCleaner:
             gain = 0.55 * self._prev_gain + 0.45 * gain
             self._prev_gain = gain
 
-            clean_frame = np.fft.irfft(spec * gain, n=self.n_fft).astype(np.float32)
+            clean_frame = np.fft.irfft(spec * gain, n=self.n_fft).astype(np.float32) * self._win
             hop_out = self._ola_tail + clean_frame[: self.hop]
             self._ola_tail = clean_frame[self.hop :]
             out_chunks.append(hop_out)
@@ -118,7 +119,8 @@ class SpectralGateDenoiser(BaseDenoiser):
         super().__init__(sample_rate)
         self.n_fft = n_fft
         self.hop = n_fft // 2
-        self._win = np.hanning(n_fft).astype(np.float32)
+        # Exact COLA sqrt-Hann analysis + synthesis window (eliminates frame-edge buzz)
+        self._win = np.sqrt(np.hanning(n_fft + 1)[:-1]).astype(np.float32)
         self._in_buf = np.zeros(0, dtype=np.float32)
         self._prev_frame = np.zeros(self.hop, dtype=np.float32)
         self._ola_tail = np.zeros(self.hop, dtype=np.float32)
@@ -172,7 +174,7 @@ class SpectralGateDenoiser(BaseDenoiser):
             gain = 0.5 * self._prev_gain + 0.5 * gain
             self._prev_gain = gain
 
-            clean = np.fft.irfft(spec * gain, n=self.n_fft).astype(np.float32)
+            clean = np.fft.irfft(spec * gain, n=self.n_fft).astype(np.float32) * self._win
             out_chunks.append(self._ola_tail + clean[: self.hop])
             self._ola_tail = clean[self.hop :]
 

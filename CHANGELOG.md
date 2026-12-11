@@ -3,6 +3,23 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.0] - 2026-12-10
+
+### Added
+- **Studio Voice Restorer Engine (`penoisa/dsp/studio_enhancer.py`):** real-time 48 kHz vocal restoration DSP designed to deliver studio-grade broadcast audio even on cheap, thin, nasal, muffled, or reverberant microphones (webcams, built-in laptop mics, budget headsets):
+  - **STFT Spectral De-Reverb:** physical room-tail decay tracker with a direct-sound deadzone that suppresses hollow bathroom/empty-room reverberation without dulling sustained vowels.
+  - **Adaptive Studio Tone Matcher (Auto-EQ for Microphones):** speech-gated 7-band perceptual profiler (`85 Hz – 13.5 kHz`) that learns the microphone's tonal flaws in ~2 seconds of talking and smoothly sculpts phase-linear STFT corrections toward a Shure SM7B / broadcast studio reference curve (taming nasal 1 kHz honk and boxiness while freezing during silence or AEC echo).
+  - **Psychoacoustic Bandwidth Extender:** missing-fundamental chest warmth synthesizer (`82–215 Hz` via harmonic intermodulation + even-order tube warmth) and level-independent Aphex-style Studio Air exciter (`5–14 kHz` with automatic sibilance protection) that reconstruct frequencies budget capsules physically fail to capture.
+  - **3-Band Broadcast Multiband Dynamics:** exact 4th-order Linkwitz-Riley (`LR4`) crossovers at `280 Hz` and `2.8 kHz` leveling chest body, midrange presence, and crisp consonants independently.
+- **New Soundboard Preset — `Budget Mic Rescue` / `Resgate Mic Precário` (`🛠`):** 1-click aggressive studio restoration preset across all 5 languages (`en`, `pt-BR`, `fr`, `es`, `ru`), plus automatic baseline tuning for detected webcam/laptop/headset/Realtek/Bluetooth microphones.
+- **Advanced UI Controls & Telemetry:** added Studio Voice Restorer enable toggle, `Reset Auto-Tone` button, 5 fine-tuning sliders inside the scrollable **Voice Chain** tab, and live `ST` tone-correction readout in the LCD status bar.
+- **Objective Acoustic Regression Tests (`tests/test_dsp.py`):** added 4 new tests verifying precarious narrowband/reverberant mic restoration (+16 dB chest warmth, -7 dB nasal taming, +17 dB studio air, room-tail suppression), C¹-continuous limiter monotonicity, LR4 de-esser phase transparency, and budget-mic auto-detection (`40/40` passing).
+
+### Fixed
+- **C¹-Continuous Soft-Knee Limiter (`voice_chain.py`, `distance.py`):** replaced threshold-switched `if peak > 0.85 * ceiling: tanh(...)` limiter with a strictly continuous soft-knee limiter, eliminating ~1.8 dB amplitude jumps and crackle on loud vocal peaks.
+- **Phase-Coherent LR4 De-Esser (`voice_chain.py`):** replaced subtractive Butterworth bandpass de-essing (which caused metallic phase-cancellation comb notches) with a flat-summing LR4 split-band crossover at `5.2 kHz` and per-sample gain ramping.
+- **Exact COLA `sqrt-Hann` STFT Windowing (`denoisers.py`):** upgraded `SpectralPreCleaner` and `SpectralGateDenoiser` to matched analysis + synthesis `sqrt-Hann` windows, removing 94 Hz frame-boundary roughness.
+
 ## [0.8.2] - 2026-12-10
 
 ### Fixed

@@ -205,6 +205,10 @@ class PenoisaAudioEngine:
         with self._lock:
             self.pipeline.update_profile(profile)
 
+    def reset_tone_profile(self) -> None:
+        with self._lock:
+            self.pipeline.reset_tone_profile()
+
     def set_monitor(self, enabled: bool, gain_db: float = -6.0) -> None:
         self._monitor_enabled = bool(enabled)
         self._monitor_gain = float(10.0 ** (gain_db / 20.0))
@@ -403,11 +407,14 @@ class PenoisaAudioEngine:
             total_ms += float(self._in_stream.latency) * 1000.0
         if self._out_stream is not None:
             total_ms += float(self._out_stream.latency) * 1000.0
-        # Algorithmic lookahead of active denoiser
+        # Algorithmic lookahead of active denoiser + Studio Voice Restorer STFT
         backend = self.pipeline.profile.denoiser.backend
         if not self.pipeline.profile.bypass:
             if backend == "deepfilternet3":
                 total_ms += 10.7
             elif backend == "rnnoise":
                 total_ms += 10.0
+            se = self.pipeline.profile.studio_enhancer
+            if se.enabled and (se.dereverb_amount > 0.01 or se.tone_match_amount > 0.01):
+                total_ms += 5.3
         return total_ms

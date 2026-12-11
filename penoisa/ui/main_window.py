@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSystemTrayIcon,
@@ -92,6 +93,7 @@ from penoisa.ui.theme import DARK_STUDIO_QSS, create_app_icon
 
 PRESET_ICONS: dict[str, str] = {
     "Studio Cristalino": "✨",
+    "Resgate Mic Precário": "🛠",
     "Podcast / Broadcast": "🎙",
     "Ultra-Leve (Eco)": "⚡",
     "Rádio / Walkie-Talkie": "📻",
@@ -425,16 +427,20 @@ class PenoisaMainWindow(QMainWindow):
         p_grid = QGridLayout()
         p_grid.setHorizontalSpacing(7)
         p_grid.setVerticalSpacing(6)
-        for idx, name in enumerate(BUILTIN_PRESETS.keys()):
+        preset_names = list(BUILTIN_PRESETS.keys())
+        for idx, name in enumerate(preset_names):
             icon_prefix = PRESET_ICONS.get(name, "🎛")
             btn = QPushButton(f"{icon_prefix} {name}")
             btn.setObjectName("PresetPad")
             btn.setProperty("active", "false")
-            btn.setFixedHeight(34)
+            btn.setFixedHeight(32)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             btn.clicked.connect(lambda checked=False, n=name: self._select_preset(n))
             self._preset_buttons[name] = btn
-            p_grid.addWidget(btn, idx // 4, idx % 4)
+            if idx == len(preset_names) - 1 and idx % 4 == 0:
+                p_grid.addWidget(btn, idx // 4, 0, 1, 4)
+            else:
+                p_grid.addWidget(btn, idx // 4, idx % 4)
         p_outer.addLayout(p_grid)
         preset_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         right_col.addWidget(preset_card)
@@ -569,10 +575,66 @@ class PenoisaMainWindow(QMainWindow):
         return w
 
     def _build_voice_chain_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         w = QWidget()
+        w.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setContentsMargins(14, 10, 14, 10)
         lay.setSpacing(6)
+
+        # Studio Voice Restorer header bar (Precarious Mic -> Studio Quality)
+        st_head = QHBoxLayout()
+        self.chk_studio_enh = QCheckBox(t("chk_studio_enh"))
+        self.chk_studio_enh.setToolTip(
+            "De-Reverb espectral + Auto-EQ adaptativo + Calor Vocal + Ar de Estúdio + Multibanda para elevar qualquer microfone"
+        )
+        self.chk_studio_enh.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "enabled", v))
+        )
+        self.btn_reset_tone = QPushButton(t("btn_reset_tone"))
+        self.btn_reset_tone.setFixedHeight(26)
+        self.btn_reset_tone.clicked.connect(self._on_reset_tone_profile)
+        st_head.addWidget(self.chk_studio_enh)
+        st_head.addStretch(1)
+        st_head.addWidget(self.btn_reset_tone)
+        lay.addLayout(st_head)
+
+        st_grid = QGridLayout()
+        st_grid.setHorizontalSpacing(18)
+        self.sld_st_tone = _LabeledSlider(
+            t("sld_st_tone"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "tone_match_amount", v)),
+        )
+        self.sld_st_dereverb = _LabeledSlider(
+            t("sld_st_dereverb"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "dereverb_amount", v)),
+        )
+        self.sld_st_warmth = _LabeledSlider(
+            t("sld_st_warmth"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "warmth_amount", v)),
+        )
+        self.sld_st_air = _LabeledSlider(
+            t("sld_st_air"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "clarity_air_amount", v)),
+        )
+        self.sld_st_multiband = _LabeledSlider(
+            t("sld_st_multiband"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.studio_enhancer, "multiband_polish", v)),
+        )
+        st_grid.addWidget(self.sld_st_tone, 0, 0)
+        st_grid.addWidget(self.sld_st_dereverb, 0, 1)
+        st_grid.addWidget(self.sld_st_warmth, 1, 0)
+        st_grid.addWidget(self.sld_st_air, 1, 1)
+        st_grid.addWidget(self.sld_st_multiband, 2, 0)
+        lay.addLayout(st_grid)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.Shape.HLine)
+        sep.setStyleSheet("color: #21262d; margin: 2px 0;")
+        lay.addWidget(sep)
 
         toggles = QHBoxLayout()
         self.chk_vc_enabled = QCheckBox("Ativar Cadeia Vocal")
@@ -660,7 +722,8 @@ class PenoisaMainWindow(QMainWindow):
             grid.addWidget(s, i, 1)
         lay.addLayout(grid)
         lay.addStretch(1)
-        return w
+        scroll.setWidget(w)
+        return scroll
 
     def _build_voice_fx_tab(self) -> QWidget:
         w = QWidget()
@@ -1025,6 +1088,13 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_preclean.setText(t("chk_preclean"))
 
         # Voice Chain tab
+        self.chk_studio_enh.setText(t("chk_studio_enh"))
+        self.btn_reset_tone.setText(t("btn_reset_tone"))
+        self.sld_st_tone.set_title(t("sld_st_tone"))
+        self.sld_st_dereverb.set_title(t("sld_st_dereverb"))
+        self.sld_st_warmth.set_title(t("sld_st_warmth"))
+        self.sld_st_air.set_title(t("sld_st_air"))
+        self.sld_st_multiband.set_title(t("sld_st_multiband"))
         self.chk_vc_enabled.setText(t("chk_vc_enabled"))
         self.chk_gate.setText(t("chk_gate"))
         self.chk_comp.setText(t("chk_comp"))
@@ -1303,6 +1373,14 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_preclean.setChecked(p.denoiser.use_spectral_preclean)
 
         # Voice Chain tab
+        se = p.studio_enhancer
+        self.chk_studio_enh.setChecked(se.enabled)
+        self.sld_st_tone.set_value(se.tone_match_amount)
+        self.sld_st_dereverb.set_value(se.dereverb_amount)
+        self.sld_st_warmth.set_value(se.warmth_amount)
+        self.sld_st_air.set_value(se.clarity_air_amount)
+        self.sld_st_multiband.set_value(se.multiband_polish)
+
         vc = p.voice_chain
         self.chk_vc_enabled.setChecked(vc.enabled)
         self.chk_gate.setChecked(vc.gate_enabled)
@@ -1854,6 +1932,10 @@ class PenoisaMainWindow(QMainWindow):
             self.engine.update_profile(self.profile)
             save_profile(self.profile)
 
+    def _on_reset_tone_profile(self) -> None:
+        self.engine.reset_tone_profile()
+        self._set_mascot_flash(t("flash_tone_reset"), seconds=3.5)
+
     def _select_preset(self, preset_name: str) -> None:
         apply_preset(self.profile, preset_name)
         self.engine.update_profile(self.profile)
@@ -1948,6 +2030,8 @@ class PenoisaMainWindow(QMainWindow):
             return "cyborg"
         if fx_mode == "robot":
             return "robot"
+        if self.profile.preset_name == "Resgate Mic Precário":
+            return "studio"
         if fx_mode == "studio" or self.profile.preset_name == "Podcast / Broadcast":
             return "podcast"
         if self.profile.preset_name == "Ultra-Leve (Eco)" or self.profile.denoiser.backend == "rnnoise":
@@ -2088,7 +2172,13 @@ class PenoisaMainWindow(QMainWindow):
         else:
             state_txt = t("state_voice") if m.gate_open else t("state_silence")
 
+        st_txt = (
+            f"ST +{m.tone_correction_db:.1f}dB"
+            if (self.profile.studio_enhancer.enabled and not self.profile.bypass)
+            else "ST OFF"
+        )
+
         self.lbl_lcd_telemetry.setText(
             f"48 kHz  │  LAT ~{lat:.0f}ms  │  DSP {m.process_ms:.2f}ms ({m.cpu_load_pct:.0f}%)  │  "
-            f"NR -{m.noise_reduction_db:.1f}dB  │  AEC {aec_txt}  │  DIST {dist_txt}  │  {state_txt}"
+            f"NR -{m.noise_reduction_db:.1f}dB  │  {st_txt}  │  AEC {aec_txt}  │  DIST {dist_txt}  │  {state_txt}"
         )

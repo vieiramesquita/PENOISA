@@ -187,6 +187,12 @@ def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
     # CI runners have no physical audio hardware, so device lists may legitimately be empty
     assert win.cmb_input.count() >= 0
     assert win.cmb_output.count() >= 0
+    win._select_preset("Resgate Mic Precário")
+    assert win.profile.studio_enhancer.enabled is True
+    assert win.chk_studio_enh.isChecked() is True
+    win._on_reset_tone_profile()
+    win._update_telemetry()
+    assert win.mascot_stage._mode == "studio"
     win._select_preset("Rádio / Walkie-Talkie")
     assert win.profile.voice_fx.mode == "radio"
     win._update_telemetry()
@@ -618,3 +624,181 @@ def test_loopback_trims_stale_backlog_to_stay_realtime() -> None:
     got = lb.read_block(BLOCK)
     assert got.size == BLOCK
     assert float(np.mean(got)) >= 3.5, f"Loopback returned stale audio ({float(np.mean(got)):.2f}) instead of trimming backlog!"
+
+
+def test_soft_knee_limiter_is_c1_continuous_no_jump() -> None:
+    from penoisa.dsp.studio_enhancer import soft_knee_limit
+
+    ramp = np.linspace(0.0, 2.0, 4000, dtype=np.float64)
+    ceiling = 0.89
+    y = soft_knee_limit(ramp, ceiling=ceiling, knee_ratio=0.75)
+
+    # Strictly monotonic (zero amplitude drop/jump at any threshold!)
+    diffs = np.diff(y)
+    assert np.all(diffs >= -1e-12), "Limiter must be monotonically non-decreasing (no jump discontinuity)"
+    # Transparent below knee
+    below_knee = ramp < ceiling * 0.74
+    assert np.allclose(y[below_knee], ramp[below_knee], atol=1e-12)
+    # Bounded by ceiling
+    assert float(np.max(y)) <= ceiling + 1e-9
+    # Smooth slope (C1 continuous: max step never exceeds input step)
+    assert float(np.max(diffs)) <= float(ramp[1] - ramp[0]) + 1e-9
+
+
+def test_lr4_deesser_flat_when_idle_and_attenuates_sibilance() -> None:
+    vc = VoiceChainProcessor(sample_rate=SR)
+    cfg = VoiceChainSettings(
+        enabled=True,
+        hpf_hz=40.0,
+        low_gain_db=0.0,
+        mid_gain_db=0.0,
+        high_gain_db=0.0,
+        deesser_amount=0.85,
+        gate_enabled=False,
+        compressor_enabled=False,
+        makeup_gain_db=0.0,
+    )
+    t = np.arange(BLOCK * 30, dtype=np.float64) / SR
+    # Pure 1 kHz voice tone -> de-esser must stay transparent (no comb-filter dip)
+    tone = (0.20 * np.sin(2.0 * np.pi * 1000.0 * t)).astype(np.float32)
+    out_tone = np.concatenate([vc.process(tone[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(30)])
+    in_rms = float(np.sqrt(np.mean(tone[BLOCK * 10 :] ** 2)))
+    out_rms = float(np.sqrt(np.mean(out_tone[BLOCK * 10 :] ** 2)))
+    assert abs(20.0 * np.log10((out_rms + 1e-9) / (in_rms + 1e-9))) < 0.6
+
+    # Harsh 7 kHz sibilant burst -> de-esser must attenuate strongly
+    vc.reset()
+    sib = (0.18 * np.sin(2.0 * np.pi * 7000.0 * t) + 0.04 * np.sin(2.0 * np.pi * 400.0 * t)).astype(np.float32)
+    out_sib = np.concatenate([vc.process(sib[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(30)])
+    sib_in = float(np.sqrt(np.mean(sib[BLOCK * 15 :] ** 2)))
+    sib_out = float(np.sqrt(np.mean(out_sib[BLOCK * 15 :] ** 2)))
+    atten_db = 20.0 * np.log10((sib_in + 1e-9) / (sib_out + 1e-9))
+    assert atten_db > 3.5, f"Expected >3.5 dB sibilance reduction, got {atten_db:.2f} dB"
+
+
+def test_studio_enhancer_rescues_precarious_tinny_reverberant_mic() -> None:
+    import time
+    from scipy import signal
+    from penoisa.config import StudioEnhancerSettings
+    from penoisa.dsp.studio_enhancer import StudioVoiceEnhancer
+
+    # 1. Synthesize voiced harmonic speech (F0 = 135 Hz + harmonics up to 4.5 kHz)
+    n_blocks = 220  # 2.2 seconds of active speech
+    n_tot = BLOCK * n_blocks
+    t = np.arange(n_tot, dtype=np.float64) / SR
+    f0 = 135.0
+    voice = np.zeros(n_tot, dtype=np.float64)
+    for h in range(1, 28):
+        if h * f0 < 4800.0:
+            voice += (0.28 / (h ** 0.85)) * np.sin(2.0 * np.pi * h * f0 * t)
+    # Syllabic amplitude modulation (~3.5 Hz) so speech has realistic attacks & decays
+    env = 0.65 + 0.35 * np.sin(2.0 * np.pi * 3.5 * t)
+    voice = voice * env
+
+    # 2. Degrade through a brutal precarious cheap-mic transfer function:
+    #    - Kills chest bass below 320 Hz
+    #    - Massive +12 dB nasal honk at 1100 Hz
+    #    - Kills studio air above 3800 Hz
+    hp_cheap = signal.butter(4, 320.0, btype="highpass", fs=SR, output="sos")
+    lp_cheap = signal.butter(4, 3800.0, btype="lowpass", fs=SR, output="sos")
+    from penoisa.dsp.voice_chain import _biquad_peaking_sos
+
+    nasal_peak = _biquad_peaking_sos(1100.0, +12.0, 1.8, SR)
+    tinny = signal.sosfilt(np.vstack([hp_cheap, nasal_peak, lp_cheap]), voice)
+    # Normalize to typical mic speech level (~ -18 dBFS)
+    tinny = (tinny / (np.sqrt(np.mean(tinny**2)) + 1e-9) * 0.12).astype(np.float32)
+
+    enh = StudioVoiceEnhancer(sample_rate=SR)
+    cfg = StudioEnhancerSettings(
+        enabled=True,
+        dereverb_amount=0.70,
+        tone_match_amount=0.88,
+        warmth_amount=0.75,
+        clarity_air_amount=0.72,
+        multiband_polish=0.70,
+    )
+
+    t0 = time.perf_counter()
+    outs = [enh.process(tinny[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(n_blocks)]
+    ms_per_block = ((time.perf_counter() - t0) * 1000.0) / n_blocks
+    y = np.concatenate(outs)
+
+    assert y.shape == (n_tot,)
+    assert np.all(np.isfinite(y))
+    assert float(np.max(np.abs(y))) <= 1.0
+    assert ms_per_block < 2.5, f"StudioVoiceEnhancer too slow for real-time: {ms_per_block:.2f} ms/block"
+
+    # Helper to measure true in-band RMS in dB on converged tail (last 0.6 s)
+    def band_db(sig: np.ndarray, lo: float, hi: float) -> float:
+        sos = signal.butter(4, [lo, hi], btype="bandpass", fs=SR, output="sos")
+        b = signal.sosfilt(sos, sig.astype(np.float64))
+        return 20.0 * np.log10(float(np.sqrt(np.mean(b * b) + 1e-12)))
+
+    in_tail = tinny[BLOCK * 160 :]
+    out_tail = y[BLOCK * 160 :]
+
+    # a. Missing fundamental chest warmth (85-210 Hz) is significantly restored!
+    chest_gain = band_db(out_tail, 85.0, 210.0) - band_db(in_tail, 85.0, 210.0)
+    assert chest_gain > 6.0, f"Expected >6 dB chest warmth restoration on tinny mic, got {chest_gain:+.1f} dB"
+
+    # b. Harsh 1.1 kHz nasal peak is automatically tamed by Adaptive Tone Matcher!
+    assert enh.learned_band_gains_db[3] < -1.5, f"Expected nasal cut < -1.5 dB, got {enh.learned_band_gains_db}"
+
+    # c. Missing studio air (5.5-13 kHz) is reconstructed by HF Harmonic Exciter!
+    air_gain = band_db(out_tail, 5500.0, 13000.0) - band_db(in_tail, 5500.0, 13000.0)
+    assert air_gain > 8.0, f"Expected >8 dB studio air restoration on 3.8 kHz narrowband mic, got {air_gain:+.1f} dB"
+
+    # d. AEC freeze_adapt safety: learned gains must NOT drift when freeze_adapt=True
+    gains_before_freeze = enh.learned_band_gains_db
+    for _ in range(30):
+        enh.process(tinny[:BLOCK], cfg, freeze_adapt=True)
+    assert enh.learned_band_gains_db == gains_before_freeze
+
+    # e. Spectral De-Reverb measurably suppresses late room reverb tail after a speech burst!
+    enh_rev = StudioVoiceEnhancer(sample_rate=SR)
+    cfg_rev = StudioEnhancerSettings(
+        enabled=True,
+        dereverb_amount=0.80,
+        tone_match_amount=0.0,
+        warmth_amount=0.0,
+        clarity_air_amount=0.0,
+        multiband_polish=0.0,
+    )
+    burst_len = BLOCK * 20
+    tail_len = BLOCK * 30
+    rng = np.random.default_rng(77)
+    direct = np.zeros(burst_len + tail_len, dtype=np.float64)
+    t_b = np.arange(burst_len, dtype=np.float64) / SR
+    direct[:burst_len] = 0.25 * np.sin(2.0 * np.pi * 440.0 * t_b) + 0.12 * rng.normal(0.0, 1.0, burst_len)
+    # Convolve with 200 ms exponential room impulse response
+    ir_len = int(0.20 * SR)
+    ir = np.zeros(ir_len, dtype=np.float64)
+    ir[0] = 1.0
+    ir[int(0.025 * SR) :] = 0.35 * np.exp(-np.linspace(0.0, 3.2, ir_len - int(0.025 * SR))) * rng.normal(0.0, 1.0, ir_len - int(0.025 * SR))
+    ir[int(0.025 * SR) :] /= np.sqrt(np.sum(ir[int(0.025 * SR) :] ** 2)) / 0.65
+    wet_room = signal.fftconvolve(direct, ir)[: direct.size].astype(np.float32)
+
+    rev_outs = [enh_rev.process(wet_room[i * BLOCK : (i + 1) * BLOCK], cfg_rev) for i in range(50)]
+    rev_y = np.concatenate(rev_outs)
+    # Compare late reverb tail (60 ms to 200 ms after burst ends)
+    in_rev_tail = float(np.sqrt(np.mean(wet_room[burst_len + int(0.06 * SR) : burst_len + int(0.20 * SR)] ** 2)))
+    out_rev_tail = float(np.sqrt(np.mean(rev_y[burst_len + int(0.06 * SR) : burst_len + int(0.20 * SR)] ** 2)))
+    tail_supp_db = 20.0 * np.log10((in_rev_tail + 1e-9) / (out_rev_tail + 1e-9))
+    assert tail_supp_db > 3.5, f"Expected >3.5 dB late room reverb suppression, got {tail_supp_db:.2f} dB"
+
+
+def test_budget_mic_auto_detection_and_rescue_preset() -> None:
+    prof_webcam = default_profile_for_device("Webcam HD USB Audio")
+    assert prof_webcam.studio_enhancer.enabled is True
+    assert prof_webcam.studio_enhancer.tone_match_amount >= 0.75
+    assert prof_webcam.studio_enhancer.dereverb_amount >= 0.60
+
+    prof_rescue = apply_preset(default_profile_for_device("Generic Headset Mic"), "Resgate Mic Precário")
+    assert prof_rescue.studio_enhancer.enabled is True
+    assert prof_rescue.studio_enhancer.tone_match_amount >= 0.85
+    pipe = InputPipeline(prof_rescue, sample_rate=SR)
+    rng = np.random.default_rng(42)
+    for _ in range(15):
+        y = pipe.process_block(rng.normal(0.0, 0.08, size=BLOCK).astype(np.float32))
+        assert y.shape == (BLOCK,)
+        assert np.all(np.isfinite(y))

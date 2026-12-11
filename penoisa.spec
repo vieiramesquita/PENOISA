@@ -25,6 +25,7 @@ hiddenimports = [
     "penoisa.dsp.autoeq",
     "penoisa.dsp.distance",
     "penoisa.dsp.output_pipeline",
+    "penoisa.dsp.studio_enhancer",
     "penoisa.ui.hotkeys",
     "penoisa.ui.mascot_widget",
     "sounddevice",
