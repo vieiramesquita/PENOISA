@@ -3,6 +3,17 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.2] - 2026-12-12
+
+### Added
+- **Adaptive Environment Shield (`penoisa/dsp/env_shield.py`):** continuous real-time environmental resilience (< 0.65 ms/block CPU) engineered to protect calls against unpredictable real-world disturbances:
+  - **Target-Speaker Voiceprint Isolation (`🗣 Learn My Voice (4s)` + Auto-Adaptive Mode):** learns the user's personal vocal fundamental ($F_0$), 12-band normalized spectral voiceprint, and close-mic level (`analyze_user_voice` in `calibration.py`) to reject extra background voices (children talking/screaming, family, TV, office chatter) while keeping the primary speaker's consonants and endings intact via 190 ms hangover.
+  - **Sub-Block (2 ms) Transient / Impact Suppressor (Pre-Denoiser):** catches sudden door slams, desk bumps, dropped objects, and loud claps with 0.25 ms click-free attack before they can saturate DeepFilterNet3 or trigger compressor/AGC pumping.
+  - **Dynamic Car / Truck Sub-Rumble Guard & Continuous Ambient Floor Tracker:** detects non-stationary 25–95 Hz engine rumble surges (passing trucks, revving cars, motorcycles) to crossfade an adaptive 165 Hz HPF, while continuously tracking shifting ambient noise (rain, open windows, busy streets) to auto-adjust the Noise Gate threshold in real time.
+  - **Downstream Protection:** automatically freezes `StudioVoiceEnhancer` Auto-EQ and `DistanceCompensator` (+14 dB auto-leveler) whenever background voices, door slams, or passing trucks are detected so intruders are never amplified.
+- **UI & 5-Language i18n:** added `🗣 Learn My Voice (4s)` button in the calibration bar, full **Adaptive Environment Shield** controls inside the scrollable **Denoise & AEC** tab, `ENV` live telemetry in the LCD strip, and reactive Penosa mascot alerts across all 5 languages (`en`, `pt-BR`, `fr`, `es`, `ru`).
+- **Acoustic Resilience Tests (`tests/test_dsp.py`):** added regression tests for voiceprint calibration, loud child/extra voice rejection, door-slam impact clamping, truck/car rumble suppression, and dynamic ambient floor adaptation (`43/43` passing).
+
 ## [0.9.1.1] - 2026-12-11
 
 ### Added

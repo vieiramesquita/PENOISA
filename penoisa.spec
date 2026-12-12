@@ -24,6 +24,7 @@ hiddenimports = [
     "penoisa.dsp.aec",
     "penoisa.dsp.autoeq",
     "penoisa.dsp.distance",
+    "penoisa.dsp.env_shield",
     "penoisa.dsp.output_pipeline",
     "penoisa.dsp.studio_enhancer",
     "penoisa.ui.hotkeys",

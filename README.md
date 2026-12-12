@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.9.1.1-00d4ff?style=for-the-badge" alt="Version 0.9.1.1" />
+  <img src="https://img.shields.io/badge/version-0.9.2-00d4ff?style=for-the-badge" alt="Version 0.9.2" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20FR%20%7C%20ES%20%7C%20RU-f59e0b?style=for-the-badge" alt="5 Languages" />
@@ -48,6 +48,10 @@
   - **DeepFilterNet 3** via ONNX Runtime on CPU (0 MB VRAM, crystal-clear full-band 48 kHz voice with zero muffling).
   - **RNNoise** (ultra-lightweight with built-in neural VAD).
   - **Adaptive Spectral Gate** (zero-ML) + **Room Spectral Pre-Clean**.
+- **Adaptive Environment Shield (Extra Voices, Doors & Traffic):**
+  - **Target-Speaker Voiceprint (`🗣 Learn My Voice 4s` + Auto Mode):** learns your personal pitch ($F_0$) and 12-band voiceprint to block children, family, TV, or coworkers in the background while keeping your voice crystal-clear.
+  - **2 ms Impact & Door-Slam Suppressor:** catches sudden slams, desk bumps, and claps before they hit the denoiser or compressor.
+  - **Dynamic Traffic & Auto-Room Adaptation:** automatically filters passing trucks/revving cars and dynamically adjusts the noise gate as ambient noise rises or falls.
 - **Anti-Bleed Acoustic Echo Cancellation (AEC):**
   - Captures speaker/headphone reference via **Windows WASAPI Loopback** (`pyaudiowpatch`) with no extra cables and applies a **Partitioned FDAF NLMS** adaptive filter + double-talk-safe Residual Echo Suppressor — stopping people on Discord from hearing themselves through your mic.
 - **Per-Microphone Room Calibration (3s):**
@@ -79,8 +83,8 @@
 
 Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
 
-- **`PENOISA-v0.9.1.1-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
-- **`PENOISA-v0.9.1.1-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
+- **`PENOISA-v0.9.2-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
+- **`PENOISA-v0.9.2-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
 
 > **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
 >

@@ -60,6 +60,7 @@ from penoisa.config import (
     NoiseCalibration,
     OutputProfile,
     PeripheralProfile,
+    VoiceprintCalibration,
     apply_output_preset,
     apply_preset,
     delete_custom_preset,
@@ -170,6 +171,7 @@ class _LabeledSlider(QWidget):
 
 class PenoisaMainWindow(QMainWindow):
     calibration_finished = Signal(object)
+    voice_calibration_finished = Signal(object)
     test_recording_finished = Signal()
     test_playback_finished = Signal()
 
@@ -211,6 +213,7 @@ class PenoisaMainWindow(QMainWindow):
         self._transient_mascot_msg = ""
 
         self.calibration_finished.connect(self._on_calibration_done)
+        self.voice_calibration_finished.connect(self._on_voice_calibration_done)
         self.test_recording_finished.connect(self._on_test_recording_done)
         self.test_playback_finished.connect(self._on_test_playback_done)
 
@@ -376,10 +379,13 @@ class PenoisaMainWindow(QMainWindow):
         r_layout.addWidget(self.cmb_monitor, 2, 1)
 
         cal_row = QHBoxLayout()
-        cal_row.setSpacing(8)
+        cal_row.setSpacing(6)
         self.btn_calibrate = QPushButton("🎙 Calibrar Ruído da Sala (3s)")
         self.btn_calibrate.setToolTip("Fique em silêncio por 3 segundos para o PENOISA aprender o ruído específico deste microfone e ambiente")
         self.btn_calibrate.clicked.connect(self._on_calibrate_clicked)
+        self.btn_learn_voice = QPushButton(t("btn_learn_voice"))
+        self.btn_learn_voice.setToolTip("Fale normalmente por 4 segundos para o PENOISA aprender sua voz e bloquear crianças, TV e vozes extras ao fundo")
+        self.btn_learn_voice.clicked.connect(self._on_learn_voice_clicked)
         self.cal_progress = QProgressBar()
         self.cal_progress.setRange(0, 100)
         self.cal_progress.setValue(0)
@@ -387,6 +393,7 @@ class PenoisaMainWindow(QMainWindow):
         self.lbl_cal_status = QLabel("Não calibrado")
         self.lbl_cal_status.setObjectName("HintLabel")
         cal_row.addWidget(self.btn_calibrate)
+        cal_row.addWidget(self.btn_learn_voice)
         cal_row.addWidget(self.cal_progress, 1)
         cal_row.addWidget(self.lbl_cal_status, 1)
         r_layout.addLayout(cal_row, 2, 2, 1, 2)
@@ -518,10 +525,15 @@ class PenoisaMainWindow(QMainWindow):
         root.addWidget(self.lbl_footer)
 
     def _build_denoise_tab(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
         w = QWidget()
+        w.setStyleSheet("background: transparent;")
         lay = QVBoxLayout(w)
-        lay.setContentsMargins(14, 12, 14, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(14, 10, 14, 10)
+        lay.setSpacing(7)
 
         row_be = QHBoxLayout()
         self.lbl_dn_engine = QLabel(t("lbl_denoiser_engine"))
@@ -585,8 +597,50 @@ class PenoisaMainWindow(QMainWindow):
         checks.addWidget(self.chk_notches)
         checks.addWidget(self.chk_preclean)
         lay.addLayout(checks)
+
+        sep_env = QFrame()
+        sep_env.setFrameShape(QFrame.Shape.HLine)
+        sep_env.setStyleSheet("color: #21262d; margin: 2px 0;")
+        lay.addWidget(sep_env)
+
+        env_head = QHBoxLayout()
+        self.chk_env_shield = QCheckBox(t("chk_env_shield"))
+        self.chk_env_shield.toggled.connect(
+            lambda v: self._mutate_profile(lambda p: setattr(p.env_shield, "enabled", v))
+        )
+        self.lbl_vp_status = QLabel(t("vp_auto"))
+        self.lbl_vp_status.setObjectName("HintLabel")
+        self.btn_clear_voice = QPushButton(t("btn_clear_voice"))
+        self.btn_clear_voice.setFixedHeight(25)
+        self.btn_clear_voice.clicked.connect(self._on_clear_voiceprint)
+        env_head.addWidget(self.chk_env_shield)
+        env_head.addStretch(1)
+        env_head.addWidget(self.lbl_vp_status)
+        env_head.addWidget(self.btn_clear_voice)
+        lay.addLayout(env_head)
+
+        env_grid = QGridLayout()
+        env_grid.setHorizontalSpacing(18)
+        self.sld_env_voice = _LabeledSlider(
+            t("sld_env_voice"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.env_shield, "voice_isolation", v)),
+        )
+        self.sld_env_trans = _LabeledSlider(
+            t("sld_env_trans"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.env_shield, "transient_suppress", v)),
+        )
+        self.sld_env_traffic = _LabeledSlider(
+            t("sld_env_traffic"), 0.0, 1.0, 0.05, "{:.0%}",
+            lambda v: self._mutate_profile(lambda p: setattr(p.env_shield, "traffic_adapt", v)),
+        )
+        env_grid.addWidget(self.sld_env_voice, 0, 0)
+        env_grid.addWidget(self.sld_env_trans, 0, 1)
+        env_grid.addWidget(self.sld_env_traffic, 1, 0)
+        lay.addLayout(env_grid)
+
         lay.addStretch(1)
-        return w
+        scroll.setWidget(w)
+        return scroll
 
     def _build_voice_chain_tab(self) -> QWidget:
         scroll = QScrollArea()
@@ -1067,6 +1121,7 @@ class PenoisaMainWindow(QMainWindow):
         self.lbl_out_field.setText(t("lbl_virt_out"))
         self.lbl_mon_field.setText(t("lbl_mon_dev"))
         self.btn_calibrate.setText(t("btn_calibrate"))
+        self.btn_learn_voice.setText(t("btn_learn_voice"))
 
         self.lbl_soundboard.setText(t("sec_soundboard"))
         self.btn_save_preset.setText(t("btn_save_preset"))
@@ -1100,6 +1155,11 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_aec.setText(t("chk_aec"))
         self.chk_notches.setText(t("chk_notches"))
         self.chk_preclean.setText(t("chk_preclean"))
+        self.chk_env_shield.setText(t("chk_env_shield"))
+        self.btn_clear_voice.setText(t("btn_clear_voice"))
+        self.sld_env_voice.set_title(t("sld_env_voice"))
+        self.sld_env_trans.set_title(t("sld_env_trans"))
+        self.sld_env_traffic.set_title(t("sld_env_traffic"))
 
         # Voice Chain tab
         self.chk_studio_enh.setText(t("chk_studio_enh"))
@@ -1385,6 +1445,16 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_aec.setChecked(p.denoiser.aec_enabled)
         self.chk_notches.setChecked(p.denoiser.use_calibration_notches)
         self.chk_preclean.setChecked(p.denoiser.use_spectral_preclean)
+        self.chk_env_shield.setChecked(p.env_shield.enabled)
+        self.sld_env_voice.set_value(p.env_shield.voice_isolation)
+        self.sld_env_trans.set_value(p.env_shield.transient_suppress)
+        self.sld_env_traffic.set_value(p.env_shield.traffic_adapt)
+        if p.voiceprint.calibrated:
+            self.lbl_vp_status.setText(t("vp_done", f0=p.voiceprint.f0_hz))
+            self.lbl_vp_status.setStyleSheet("color: #56d364; font-size: 11px;")
+        else:
+            self.lbl_vp_status.setText(t("vp_auto"))
+            self.lbl_vp_status.setStyleSheet("color: #8b949e; font-size: 11px;")
 
         # Voice Chain tab
         se = p.studio_enhancer
@@ -2017,6 +2087,42 @@ class PenoisaMainWindow(QMainWindow):
         save_profile(self.profile)
         self._sync_ui_from_profile()
 
+    def _on_learn_voice_clicked(self) -> None:
+        if self.engine.is_calibrating or self.engine.is_calibrating_voice:
+            return
+        if not self.engine.is_running:
+            self._start_engine()
+            if not self.engine.is_running:
+                return
+        self.btn_learn_voice.setEnabled(False)
+        self.cal_progress.setValue(0)
+        self.cal_progress.setVisible(True)
+        self.lbl_cal_status.setText(t("vp_talk"))
+        self.lbl_cal_status.setStyleSheet("color: #00d4ff; font-size: 11px;")
+        self.engine.start_voice_calibration(
+            seconds=4.0,
+            on_complete=lambda vp: self.voice_calibration_finished.emit(vp),
+        )
+
+    def _on_voice_calibration_done(self, vp: VoiceprintCalibration) -> None:
+        self.btn_learn_voice.setEnabled(True)
+        self.cal_progress.setVisible(False)
+        if vp.calibrated:
+            self.profile.voiceprint = vp
+            self.engine.update_profile(self.profile)
+            save_profile(self.profile)
+            self._set_mascot_flash(t("flash_vp_saved", f0=vp.f0_hz), seconds=4.0)
+        else:
+            self._set_mascot_flash(t("vp_failed"), seconds=4.0)
+        self._sync_ui_from_profile()
+
+    def _on_clear_voiceprint(self) -> None:
+        self.profile.voiceprint = VoiceprintCalibration()
+        self.engine.update_profile(self.profile)
+        save_profile(self.profile)
+        self._sync_ui_from_profile()
+        self._set_mascot_flash(t("flash_vp_cleared"), seconds=3.5)
+
     # ------------------------------------------------------------------ Telemetry Loop
     def _current_mascot_key(self, on_music_tab: bool = False) -> str:
         """Map the exact active state/preset 1-to-1 to its dedicated Penosa avatar."""
@@ -2097,6 +2203,8 @@ class PenoisaMainWindow(QMainWindow):
         m = self.engine.metrics
         if self.engine.is_calibrating:
             return "studio", m.input_rms_db, True, t("m_calibrating")
+        if self.engine.is_calibrating_voice:
+            return "studio", m.input_rms_db, True, t("m_voice_cal")
 
         if avatar_key == "bypass":
             return "bypass", m.input_rms_db, True, t("m_bypass_active")
@@ -2118,6 +2226,12 @@ class PenoisaMainWindow(QMainWindow):
 
         if self.profile.denoiser.aec_enabled and m.aec_far_active and m.aec_erle_db >= 2.0:
             return "studio", m.output_rms_db, True, t("m_aec_block", db=m.aec_erle_db)
+        if self.profile.env_shield.enabled and m.env_intruder and m.env_suppression_db >= 3.0:
+            if m.env_reason == "voice":
+                return "studio", m.output_rms_db, True, t("m_env_voice", db=m.env_suppression_db)
+            if m.env_reason == "impact":
+                return "studio", m.output_rms_db, True, t("m_env_impact")
+            return "studio", m.output_rms_db, True, t("m_env_traffic")
         if (
             self.profile.voice_chain.distance_comp_enabled
             and m.distance_score >= 0.48
@@ -2141,6 +2255,8 @@ class PenoisaMainWindow(QMainWindow):
     def _update_telemetry(self) -> None:
         if self.engine.is_calibrating:
             self.cal_progress.setValue(int(self.engine.calibration_progress * 100))
+        elif self.engine.is_calibrating_voice:
+            self.cal_progress.setValue(int(self.engine.voice_calibration_progress * 100))
 
         # Always animate the mascot stage (reactive to voice/music or breathing idle)
         m_mode, m_rms, m_running, m_txt = self._resolve_mascot_state()
@@ -2191,8 +2307,12 @@ class PenoisaMainWindow(QMainWindow):
             if (self.profile.studio_enhancer.enabled and not self.profile.bypass)
             else "ST OFF"
         )
+        if self.profile.env_shield.enabled and not self.profile.bypass:
+            env_txt = f"ENV -{m.env_suppression_db:.0f}dB" if m.env_suppression_db >= 2.0 else "ENV OK"
+        else:
+            env_txt = "ENV OFF"
 
         self.lbl_lcd_telemetry.setText(
             f"48 kHz  │  LAT ~{lat:.0f}ms  │  DSP {m.process_ms:.2f}ms ({m.cpu_load_pct:.0f}%)  │  "
-            f"NR -{m.noise_reduction_db:.1f}dB  │  {st_txt}  │  AEC {aec_txt}  │  DIST {dist_txt}  │  {state_txt}"
+            f"NR -{m.noise_reduction_db:.1f}dB  │  {env_txt}  │  {st_txt}  │  AEC {aec_txt}  │  DIST {dist_txt}  │  {state_txt}"
         )

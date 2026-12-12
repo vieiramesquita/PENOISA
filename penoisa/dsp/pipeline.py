@@ -13,6 +13,7 @@ from penoisa.config import PeripheralProfile
 from penoisa.dsp.aec import AcousticEchoCanceller
 from penoisa.dsp.denoisers import DenoiserManager
 from penoisa.dsp.distance import DistanceCompensator
+from penoisa.dsp.env_shield import AdaptiveEnvironmentShield
 from penoisa.dsp.studio_enhancer import StudioVoiceEnhancer
 from penoisa.dsp.voice_chain import CalibrationNotchBank, VoiceChainProcessor
 from penoisa.dsp.voice_fx import VoiceFXProcessor
@@ -75,6 +76,10 @@ class PipelineMetrics:
     distance_label: str = "Perto"
     dereverb_db: float = 0.0
     tone_correction_db: float = 0.0
+    env_suppression_db: float = 0.0
+    env_intruder: bool = False
+    env_reason: str = "clean"
+    env_floor_db: float = -60.0
     comp_gain_reduction_db: float = 0.0
     gate_open: bool = True
     vad_prob: float | None = None
@@ -111,6 +116,7 @@ class InputPipeline(BaseAudioPipeline):
         self.profile = profile
         self.aec = AcousticEchoCanceller(sample_rate=sample_rate)
         self.notches = CalibrationNotchBank(sample_rate=sample_rate)
+        self.env_shield = AdaptiveEnvironmentShield(sample_rate=sample_rate)
         self.denoiser = DenoiserManager(sample_rate=sample_rate)
         self.studio_enhancer = StudioVoiceEnhancer(sample_rate=sample_rate)
         self.distance = DistanceCompensator(sample_rate=sample_rate)
@@ -143,6 +149,7 @@ class InputPipeline(BaseAudioPipeline):
     def reset(self) -> None:
         self.aec.reset()
         self.notches.reset()
+        self.env_shield.reset()
         self.denoiser.reset()
         self.studio_enhancer.reset()
         self.distance.reset()
@@ -198,11 +205,32 @@ class InputPipeline(BaseAudioPipeline):
             # 1. Learned room/USB tonal hum notches
             y = self.notches.process(y) if prof.denoiser.use_calibration_notches else y
 
+            # 1b. Adaptive Environment Shield Pre-Clean (catches door slams & truck rumble BEFORE neural denoiser!)
+            if prof.env_shield.enabled:
+                y = self.env_shield.pre_clean(y, prof.env_shield)
+
             # 2. Neural + spectral noise suppression
             y = self.denoiser.process(y, prof.denoiser, calibration=prof.calibration)
             denoised_rms = _rms_db(y)
             nr_db = max(0.0, in_rms - denoised_rms)
             vad = self.denoiser.last_vad_prob
+
+            # 2a-pre. Adaptive Environment Shield Post-Isolate (blocks background kids/voices & adapts ambient gate)
+            if prof.env_shield.enabled:
+                y = self.env_shield.post_isolate(
+                    y,
+                    prof.env_shield,
+                    voiceprint=prof.voiceprint,
+                    vad_prob=vad,
+                    freeze_adapt=aec_echo_dom,
+                )
+                env_intruder = self.env_shield.intruder_detected
+                env_gate_boost = self.env_shield.gate_boost_db
+            else:
+                env_intruder = False
+                env_gate_boost = 0.0
+
+            freeze_downstream = aec_echo_dom or env_intruder
 
             # 2a. Studio Voice Restorer (De-Reverb + Adaptive Tone Matcher + Warmth/Air Exciter + Multiband)
             # Runs right after denoiser so compression/AGC never pumps up room reverb tails!
@@ -211,18 +239,19 @@ class InputPipeline(BaseAudioPipeline):
                     y,
                     prof.studio_enhancer,
                     vad_prob=vad,
-                    freeze_adapt=aec_echo_dom,
+                    freeze_adapt=freeze_downstream,
                 )
 
             # 2b. Adaptive Distance / Reclined-Chair Auto-Leveler & Proximity Restore (post-denoiser!)
-            # Strictly freeze boost whenever AEC detects far-end-only bleed so residual echo is NEVER amplified!
+            # Strictly freeze boost on AEC far-end bleed OR background voices/impacts/traffic!
             if prof.voice_chain.enabled and prof.voice_chain.distance_comp_enabled:
-                y = self.distance.process(y, prof.voice_chain, vad_prob=vad, freeze_boost=aec_echo_dom)
+                y = self.distance.process(y, prof.voice_chain, vad_prob=vad, freeze_boost=freeze_downstream)
 
-            # 3. Broadcast vocal chain (HPF, EQ, De-Esser, Echo-Aware Gate, Compressor, Limiter)
+            # 3. Broadcast vocal chain (HPF, EQ, De-Esser, Echo/Env-Aware Gate, Compressor, Limiter)
             echo_gate_boost = (16.0 * prof.denoiser.aec_strength) if aec_echo_dom else 0.0
+            total_gate_boost = max(echo_gate_boost, env_gate_boost)
             y = self.voice_chain.process(
-                y, prof.voice_chain, vad_prob=vad, echo_gate_boost_db=echo_gate_boost
+                y, prof.voice_chain, vad_prob=vad, echo_gate_boost_db=total_gate_boost
             )
             gr_db = self.voice_chain.gain_reduction_db
             gate_open = self.voice_chain.gate_open
@@ -265,6 +294,11 @@ class InputPipeline(BaseAudioPipeline):
             if (not prof.bypass and not prof.muted and prof.studio_enhancer.enabled)
             else 0.0
         )
+        env_on = not prof.bypass and not prof.muted and prof.env_shield.enabled
+        self.metrics.env_suppression_db = self.env_shield.suppression_db if env_on else 0.0
+        self.metrics.env_intruder = self.env_shield.intruder_detected if env_on else False
+        self.metrics.env_reason = self.env_shield.status_reason if env_on else "clean"
+        self.metrics.env_floor_db = self.env_shield.env_noise_floor_db if env_on else -60.0
         self.metrics.comp_gain_reduction_db = gr_db
         self.metrics.gate_open = gate_open
         self.metrics.vad_prob = vad

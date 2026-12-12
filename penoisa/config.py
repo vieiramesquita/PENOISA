@@ -41,6 +41,27 @@ class NoiseCalibration(BaseModel):
     sample_rate: int = 48000
 
 
+class VoiceprintCalibration(BaseModel):
+    """Learned personal vocal fingerprint for target-speaker isolation (blocks kids / background voices)."""
+
+    calibrated: bool = False
+    calibrated_at: str = ""
+    f0_hz: float = 145.0
+    f0_std_hz: float = 28.0
+    speech_rms_db: float = -22.0
+    low_mid_ratio: float = 0.85
+    spectral_profile: list[float] = Field(default_factory=list)  # 12 normalized log-band voiceprint
+
+
+class EnvShieldSettings(BaseModel):
+    """Adaptive environment resilience: rejects extra voices (kids/TV), sudden impacts (doors), and traffic."""
+
+    enabled: bool = True
+    voice_isolation: float = Field(default=0.65, ge=0.0, le=1.0)     # Target-speaker isolation vs background voices
+    transient_suppress: float = Field(default=0.70, ge=0.0, le=1.0)  # Door slams, desk bumps, claps, sharp impacts
+    traffic_adapt: float = Field(default=0.65, ge=0.0, le=1.0)       # Trucks, revving cars, dynamic ambient floor
+
+
 class DenoiserSettings(BaseModel):
     backend: DenoiserBackend = "deepfilternet3"
     strength: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -105,10 +126,12 @@ class PeripheralProfile(BaseModel):
     muted: bool = False
     input_gain_db: float = Field(default=0.0, ge=-18.0, le=24.0)
     denoiser: DenoiserSettings = Field(default_factory=DenoiserSettings)
+    env_shield: EnvShieldSettings = Field(default_factory=EnvShieldSettings)
     studio_enhancer: StudioEnhancerSettings = Field(default_factory=StudioEnhancerSettings)
     voice_chain: VoiceChainSettings = Field(default_factory=VoiceChainSettings)
     voice_fx: VoiceFXSettings = Field(default_factory=VoiceFXSettings)
     calibration: NoiseCalibration = Field(default_factory=NoiseCalibration)
+    voiceprint: VoiceprintCalibration = Field(default_factory=VoiceprintCalibration)
 
 
 class AppState(BaseModel):
@@ -609,6 +632,7 @@ BUILTIN_PRESETS: dict[str, dict] = {
     },
     "Cru (Bypass)": {
         "denoiser": {"backend": "off", "strength": 0.0},
+        "env_shield": {"enabled": False},
         "studio_enhancer": {"enabled": False},
         "voice_chain": {"enabled": False},
         "voice_fx": {"mode": "clean", "mix": 0.0, "pitch_semitones": 0.0},
@@ -642,6 +666,7 @@ def save_profile_as_custom_preset(profile: PeripheralProfile, preset_name: str) 
     presets = load_custom_presets()
     presets[name] = {
         "denoiser": profile.denoiser.model_dump(),
+        "env_shield": profile.env_shield.model_dump(),
         "studio_enhancer": profile.studio_enhancer.model_dump(),
         "voice_chain": profile.voice_chain.model_dump(),
         "voice_fx": profile.voice_fx.model_dump(),
@@ -675,6 +700,12 @@ def apply_preset(profile: PeripheralProfile, preset_name: str) -> PeripheralProf
         for k, v in spec["denoiser"].items():
             if hasattr(profile.denoiser, k):
                 setattr(profile.denoiser, k, v)
+    if "env_shield" in spec:
+        for k, v in spec["env_shield"].items():
+            if hasattr(profile.env_shield, k):
+                setattr(profile.env_shield, k, v)
+    else:
+        profile.env_shield.enabled = True
     if "studio_enhancer" in spec:
         for k, v in spec["studio_enhancer"].items():
             if hasattr(profile.studio_enhancer, k):

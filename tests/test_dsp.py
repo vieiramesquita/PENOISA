@@ -165,6 +165,8 @@ def test_ui_offscreen_smoke(tmp_path, monkeypatch) -> None:
     # Version must be clearly displayed in header badge and window title
     assert win.lbl_version.text() == f"v{__version__}"
     assert f"v{__version__}" in win.windowTitle()
+    assert win.chk_env_shield.isChecked() is True
+    assert win.btn_learn_voice is not None
     # Default language must be English ('en')
     assert win.app_state.language == "en"
     assert "Start Engine" in win.btn_power.text()
@@ -851,3 +853,113 @@ def test_aec_earbuds_zero_bleed_never_injects_synthetic_echo() -> None:
         float(np.linalg.norm(seg_y[:4800]) * np.linalg.norm(seg_f[:4800])) + 1e-9
     )
     assert corr < 0.08, f"AEC leaked friend's voice into earbuds output (corr={corr:.3f})!"
+
+
+def test_voiceprint_calibration_and_child_extra_voice_rejection() -> None:
+    """Calibrated voiceprint must pass user's voice cleanly while strongly suppressing a child / extra voice."""
+    from penoisa.audio.calibration import analyze_user_voice
+    from penoisa.config import EnvShieldSettings
+    from penoisa.dsp.env_shield import AdaptiveEnvironmentShield
+
+    # 1. Synthesize 3s of adult user's voice (F0 = 135 Hz) and learn voiceprint
+    t_cal = np.arange(SR * 3, dtype=np.float64) / SR
+    f0_user = 135.0 + 10.0 * np.sin(2.0 * np.pi * 2.5 * t_cal)
+    ph_user = 2.0 * np.pi * np.cumsum(f0_user) / SR
+    adult = sum((0.20 / (h ** 0.9)) * np.sin(h * ph_user) for h in range(1, 14))
+    adult = (adult / (np.sqrt(np.mean(adult**2)) + 1e-9) * 0.14).astype(np.float32)
+
+    vp = analyze_user_voice(adult, sample_rate=SR)
+    assert vp.calibrated is True
+    assert 120.0 <= vp.f0_hz <= 152.0, f"Expected F0 ~135 Hz, got {vp.f0_hz}"
+    assert len(vp.spectral_profile) == 12
+
+    shield = AdaptiveEnvironmentShield(sample_rate=SR)
+    cfg = EnvShieldSettings(enabled=True, voice_isolation=0.90, transient_suppress=0.80, traffic_adapt=0.75)
+
+    # 2. User speaks (0.8s) -> must pass through virtually untouched (< 1.5 dB loss)
+    user_outs = []
+    for i in range(80):
+        blk = adult[i * BLOCK : (i + 1) * BLOCK]
+        y = shield.post_isolate(shield.pre_clean(blk, cfg), cfg, voiceprint=vp)
+        user_outs.append(y)
+    u_in = float(np.sqrt(np.mean(adult[BLOCK * 20 : BLOCK * 80] ** 2)))
+    u_out = float(np.sqrt(np.mean(np.concatenate(user_outs[20:]) ** 2)))
+    user_loss_db = 20.0 * np.log10((u_in + 1e-9) / (u_out + 1e-9))
+    assert user_loss_db < 1.5, f"User's own calibrated voice was attenuated too much: {user_loss_db:.2f} dB"
+
+    # 3. 350 ms silence gap so hangover clears, then loud child voice/screaming (F0 = 395 Hz) enters!
+    for _ in range(35):
+        shield.post_isolate(np.zeros(BLOCK, dtype=np.float32), cfg, voiceprint=vp)
+
+    t_kid = np.arange(BLOCK * 80, dtype=np.float64) / SR
+    f0_kid = 395.0 + 25.0 * np.sin(2.0 * np.pi * 4.0 * t_kid)
+    ph_kid = 2.0 * np.pi * np.cumsum(f0_kid) / SR
+    child = sum((0.20 / (h ** 0.7)) * np.sin(h * ph_kid) for h in range(1, 10))
+    child = (child / (np.sqrt(np.mean(child**2)) + 1e-9) * 0.11).astype(np.float32)
+
+    kid_outs = []
+    for i in range(80):
+        blk = child[i * BLOCK : (i + 1) * BLOCK]
+        y = shield.post_isolate(shield.pre_clean(blk, cfg), cfg, voiceprint=vp)
+        kid_outs.append(y)
+
+    k_in = float(np.sqrt(np.mean(child[BLOCK * 20 :] ** 2)))
+    k_out = float(np.sqrt(np.mean(np.concatenate(kid_outs[20:]) ** 2)))
+    kid_supp_db = 20.0 * np.log10((k_in + 1e-9) / (k_out + 1e-9))
+    assert kid_supp_db > 12.0, f"Expected >12 dB child/extra voice suppression, got {kid_supp_db:.2f} dB"
+    assert shield.intruder_detected is True
+    assert shield.status_reason == "voice"
+
+
+def test_env_shield_suppresses_door_slam_truck_rumble_and_adapts_ambient_floor() -> None:
+    """Verify real-time suppression of door slams, truck/car rumble, and dynamic ambient floor adaptation."""
+    import time
+    from scipy import signal
+    from penoisa.config import EnvShieldSettings
+    from penoisa.dsp.env_shield import AdaptiveEnvironmentShield
+
+    rng = np.random.default_rng(55)
+    shield = AdaptiveEnvironmentShield(sample_rate=SR)
+    cfg = EnvShieldSettings(enabled=True, voice_isolation=0.75, transient_suppress=0.90, traffic_adapt=0.85)
+
+    # 1. Warm up on quiet room (-56 dBFS) then hit a sudden violent DOOR SLAM (sub-bass + crack impulse!)
+    quiet = rng.normal(0.0, 0.0015, BLOCK * 30).astype(np.float32)
+    for i in range(30):
+        blk = quiet[i * BLOCK : (i + 1) * BLOCK]
+        shield.post_isolate(shield.pre_clean(blk, cfg), cfg)
+
+    t_slam = np.arange(BLOCK * 4, dtype=np.float64) / SR
+    slam = (
+        0.75 * np.exp(-t_slam / 0.012) * np.sin(2.0 * np.pi * 72.0 * t_slam)
+        + 0.45 * np.exp(-t_slam / 0.006) * rng.normal(0.0, 1.0, t_slam.size)
+    ).astype(np.float32)
+    slam_outs = [shield.pre_clean(slam[i * BLOCK : (i + 1) * BLOCK], cfg) for i in range(4)]
+    slam_y = np.concatenate(slam_outs)
+    slam_in_rms = float(np.sqrt(np.mean(slam**2)))
+    slam_out_rms = float(np.sqrt(np.mean(slam_y**2)))
+    slam_supp_db = 20.0 * np.log10((slam_in_rms + 1e-9) / (slam_out_rms + 1e-9))
+    assert slam_supp_db > 8.0, f"Expected >8 dB door-slam impact suppression, got {slam_supp_db:.2f} dB"
+
+    # 2. Passing heavy TRUCK / revving car (intense 45-130 Hz non-stationary engine rumble)
+    shield.reset()
+    n_tr = BLOCK * 60
+    truck_lp = signal.butter(3, [40.0, 130.0], btype="bandpass", fs=SR, output="sos")
+    truck = signal.sosfilt(truck_lp, rng.normal(0.0, 0.45, n_tr))
+    truck = (truck / (np.sqrt(np.mean(truck**2)) + 1e-9) * 0.16).astype(np.float32)
+    t0 = time.perf_counter()
+    tr_outs = [shield.post_isolate(shield.pre_clean(truck[i * BLOCK : (i + 1) * BLOCK], cfg), cfg) for i in range(60)]
+    ms_per_block = ((time.perf_counter() - t0) * 1000.0) / 60
+    tr_in = float(np.sqrt(np.mean(truck[BLOCK * 20 :] ** 2)))
+    tr_out = float(np.sqrt(np.mean(np.concatenate(tr_outs[20:]) ** 2)))
+    truck_supp_db = 20.0 * np.log10((tr_in + 1e-9) / (tr_out + 1e-9))
+    assert truck_supp_db > 12.0, f"Expected >12 dB truck/car rumble suppression, got {truck_supp_db:.2f} dB"
+    assert ms_per_block < 1.5, f"AdaptiveEnvironmentShield too slow for real-time: {ms_per_block:.2f} ms/block"
+
+    # 3. Dynamic ambient noise shift (rain/street noise jumps from -60 dBFS to -34 dBFS -> gate adapts!)
+    shield.reset()
+    loud_ambient = rng.normal(0.0, 0.020, BLOCK * 180).astype(np.float32)
+    for i in range(180):
+        blk = loud_ambient[i * BLOCK : (i + 1) * BLOCK]
+        shield.post_isolate(shield.pre_clean(blk, cfg), cfg)
+    assert shield.env_noise_floor_db > -44.0, f"Ambient floor failed to adapt up: {shield.env_noise_floor_db:.1f} dB"
+    assert shield.gate_boost_db > 4.0, f"Adaptive gate offset failed to rise: {shield.gate_boost_db:.1f} dB"

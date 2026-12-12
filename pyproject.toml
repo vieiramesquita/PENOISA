@@ -1,6 +1,6 @@
 [project]
 name = "penoisa"
-version = "0.9.1.1"
+version = "0.9.2"
 description = "PENOISA - Personal Noise Filtering & Audio Improvement"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"

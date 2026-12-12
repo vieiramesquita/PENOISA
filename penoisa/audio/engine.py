@@ -9,10 +9,10 @@ from typing import Callable
 
 import numpy as np
 
-from penoisa.audio.calibration import analyze_room_noise
+from penoisa.audio.calibration import analyze_room_noise, analyze_user_voice
 from penoisa.audio.devices import PORTAUDIO_ERROR, AudioDeviceInfo, sd
 from penoisa.audio.loopback import WASAPI_LOOPBACK_AVAILABLE, WasapiLoopbackCapture
-from penoisa.config import NoiseCalibration, PeripheralProfile
+from penoisa.config import NoiseCalibration, PeripheralProfile, VoiceprintCalibration
 from penoisa.dsp.pipeline import InputPipeline, PipelineMetrics
 
 
@@ -99,12 +99,18 @@ class PenoisaAudioEngine:
         self._monitor_enabled = False
         self._monitor_gain = 0.5  # -6 dB default
 
-        # Live calibration capture state
+        # Live calibration capture state (room noise + personal voiceprint)
         self._cal_active = False
         self._cal_target_samples = 0
         self._cal_chunks: list[np.ndarray] = []
         self._cal_collected = 0
         self._cal_callback: Callable[[NoiseCalibration], None] | None = None
+
+        self._vcal_active = False
+        self._vcal_target_samples = 0
+        self._vcal_chunks: list[np.ndarray] = []
+        self._vcal_collected = 0
+        self._vcal_callback: Callable[[VoiceprintCalibration], None] | None = None
 
         # Quick 5s processed test recorder (lets user hear exact Discord-bound voice!)
         self._rec_active = False
@@ -134,6 +140,16 @@ class PenoisaAudioEngine:
     @property
     def is_calibrating(self) -> bool:
         return self._cal_active
+
+    @property
+    def is_calibrating_voice(self) -> bool:
+        return self._vcal_active
+
+    @property
+    def voice_calibration_progress(self) -> float:
+        if not self._vcal_active or self._vcal_target_samples <= 0:
+            return 0.0
+        return min(self._vcal_collected / self._vcal_target_samples, 1.0)
 
     @property
     def calibration_progress(self) -> float:
@@ -215,6 +231,28 @@ class PenoisaAudioEngine:
         if not enabled:
             self._mon_queue.clear()
 
+    def start_voice_calibration(
+        self,
+        seconds: float = 4.0,
+        on_complete: Callable[[VoiceprintCalibration], None] | None = None,
+    ) -> None:
+        """Capture `seconds` of the user's speech to build a personal voiceprint for target-speaker isolation."""
+        self._vcal_chunks = []
+        self._vcal_collected = 0
+        self._vcal_target_samples = int(self.sample_rate * max(seconds, 1.5))
+        self._vcal_callback = on_complete
+        self._vcal_active = True
+
+    def _finish_voice_calibration_async(
+        self, raw_audio: np.ndarray, cb: Callable[[VoiceprintCalibration], None] | None
+    ) -> None:
+        def _worker() -> None:
+            vp = analyze_user_voice(raw_audio, sample_rate=self.sample_rate)
+            if cb is not None:
+                cb(vp)
+
+        threading.Thread(target=_worker, daemon=True, name="penoisa-voice-cal").start()
+
     def start_calibration(
         self,
         seconds: float = 3.0,
@@ -256,6 +294,18 @@ class PenoisaAudioEngine:
                 self._cal_chunks = []
                 self._cal_callback = None
                 self._finish_calibration_async(captured, cb)
+
+        # Capture denoised speech if personal voiceprint calibration is running
+        if self._vcal_active:
+            self._vcal_chunks.append(mono.copy())
+            self._vcal_collected += mono.size
+            if self._vcal_collected >= self._vcal_target_samples:
+                self._vcal_active = False
+                captured = np.concatenate(self._vcal_chunks)
+                cb = self._vcal_callback
+                self._vcal_chunks = []
+                self._vcal_callback = None
+                self._finish_voice_calibration_async(captured, cb)
 
         # Read far-end speaker loopback for AEC (disabled while local self-monitor is on to avoid self-cancellation)
         far_end = None
@@ -383,6 +433,7 @@ class PenoisaAudioEngine:
     def stop(self) -> None:
         self._running = False
         self._cal_active = False
+        self._vcal_active = False
         self._rec_active = False
         self._last_cb_monotonic = 0.0
         self._loopback.stop()
