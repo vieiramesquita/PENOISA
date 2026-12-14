@@ -43,7 +43,7 @@
 - **Multi-Language Live UI (5 Languages):**
   - **English (Default)**, **Português (Brasil)**, **Français**, **Español**, and **Русский** — switchable live inside **Advanced Settings → System & Hotkeys** without interrupting audio.
 - **Neo-Winamp / 2000s Hi-Fi Deck UI:**
-  - Brushed dark gunmetal 3D-beveled chassis, smooth dual-curve Catmull-Rom neon spectrum analyzer (Raw Mic vs. PENOISA), monospace LCD telemetry strip, 3×4 Soundboard, and a collapsible **Advanced Settings** drawer (collapsed by default).
+  - Brushed dark gunmetal 3D-beveled chassis, smooth dual-curve Catmull-Rom neon spectrum analyzer (Raw Mic vs. PENOISA), monospace LCD telemetry strip, 13-pad Soundboard, and a collapsible **Advanced Settings** drawer (collapsed by default).
 - **Lightweight SOTA Noise Suppression (Native 48 kHz, ~1.1 ms per 10 ms block on CPU):**
   - **DeepFilterNet 3** via ONNX Runtime on CPU (0 MB VRAM, crystal-clear full-band 48 kHz voice with zero muffling).
   - **RNNoise** (ultra-lightweight with built-in neural VAD).
@@ -133,6 +133,10 @@ uv run pytest -v
 
 See the full release history in **[CHANGELOG.md](CHANGELOG.md)**.
 
+- **`v0.9.2`** — **Adaptive Environment Shield:** target-speaker voiceprint isolation (`🗣 Learn My Voice 4s` + auto mode) to reject extra voices (children, family, TV), 2 ms impact/door-slam suppressor, dynamic truck/car sub-rumble guard, and continuous ambient noise floor tracking.
+- **`v0.9.1.1`** — Added live app version badge (`vX.Y.Z`) in the header bar, window title, and System Tray tooltip.
+- **`v0.9.1`** — Critical AEC shadow-filter & strict energy-reduction fix preventing synthetic echo injection on sealed earbuds/isolated headphones (`||e|| ≤ ||d||`).
+- **`v0.9.0`** — **Studio Voice Restorer** (budget mic → broadcast studio via STFT De-Reverb, Adaptive 7-band Auto-EQ, psychoacoustic chest warmth & studio air, 3-band LR4 dynamics), new `Budget Mic Rescue 🛠` preset, C¹ soft-knee limiter, LR4 De-Esser, and COLA `sqrt-Hann` STFT windowing.
 - **`v0.8.2`** — Major anti-bleed AEC overhaul: eliminated 70 ms loopback lag, upgraded AEC to 213 ms tail + Spectral Wiener RES + causal jitter cushion, and made Auto-Distance & Noise Gate echo-aware so residual Discord voices are never amplified.
 - **`v0.8.1`** — Replaced segmented bar spectrum with silky-smooth Catmull-Rom dual-curve neon analyzer (Raw Mic vs. PENOISA) with temporal smoothing and updated README screenshot.
 - **`v0.8.0`** — English set as default language with live 5-language UI switching (`EN`, `PT-BR`, `FR`, `ES`, `RU`) + official desktop screenshot.
