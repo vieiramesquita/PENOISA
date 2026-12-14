@@ -963,3 +963,92 @@ def test_env_shield_suppresses_door_slam_truck_rumble_and_adapts_ambient_floor()
         shield.post_isolate(shield.pre_clean(blk, cfg), cfg)
     assert shield.env_noise_floor_db > -44.0, f"Ambient floor failed to adapt up: {shield.env_noise_floor_db:.1f} dB"
     assert shield.gate_boost_db > 4.0, f"Adaptive gate offset failed to rise: {shield.gate_boost_db:.1f} dB"
+
+
+def test_updater_semver_and_release_payload_parsing() -> None:
+    from penoisa.updater import is_newer_version, parse_github_release_payload, parse_version
+
+    assert parse_version("v0.9.1.1") == (0, 9, 1, 1)
+    assert is_newer_version("0.9.1.1", "0.9.1") is True
+    assert is_newer_version("v0.10.0", "0.9.3") is True
+    assert is_newer_version("1.0.0", "0.9.9") is True
+    assert is_newer_version("v0.9.3", "0.9.3") is False
+    assert is_newer_version("0.9.2", "0.9.3") is False
+
+    payload = {
+        "tag_name": "v0.10.0",
+        "html_url": "https://github.com/vieiramesquita/PENOISA/releases/tag/v0.10.0",
+        "body": "### Added\n- Awesome feature",
+        "assets": [
+            {
+                "name": "PENOISA-v0.10.0-Windows-x64.zip",
+                "browser_download_url": "https://example.invalid/PENOISA-v0.10.0-Windows-x64.zip",
+                "size": 115_000_000,
+            },
+            {
+                "name": "PENOISA-v0.10.0-Portable.exe",
+                "browser_download_url": "https://example.invalid/PENOISA-v0.10.0-Portable.exe",
+                "size": 112_000_000,
+            },
+        ],
+    }
+
+    info_onedir = parse_github_release_payload(payload, current_version="0.9.3", install_mode="onedir")
+    assert info_onedir.update_available is True
+    assert info_onedir.latest_version == "0.10.0"
+    assert info_onedir.asset_name == "PENOISA-v0.10.0-Windows-x64.zip"
+
+    info_portable = parse_github_release_payload(payload, current_version="0.9.3", install_mode="portable")
+    assert info_portable.update_available is True
+    assert info_portable.asset_name == "PENOISA-v0.10.0-Portable.exe"
+
+    info_same = parse_github_release_payload(payload, current_version="0.10.0", install_mode="portable")
+    assert info_same.update_available is False
+
+
+def test_updater_ui_new_version_alert_and_skip(tmp_path, monkeypatch) -> None:
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from penoisa import config as cfg_mod
+    from penoisa.updater import UpdateInfo
+    from PySide6.QtWidgets import QApplication
+    from penoisa.ui.main_window import PenoisaMainWindow
+
+    monkeypatch.setattr(cfg_mod, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(cfg_mod, "PROFILES_DIR", tmp_path / "profiles")
+    monkeypatch.setattr(cfg_mod, "APP_STATE_FILE", tmp_path / "state.json")
+    monkeypatch.setattr(cfg_mod, "OUTPUT_PROFILE_FILE", tmp_path / "output_profile.json")
+    monkeypatch.setattr(cfg_mod, "CUSTOM_PRESETS_FILE", tmp_path / "custom_presets.json")
+
+    app = QApplication.instance() or QApplication([])
+    win = PenoisaMainWindow(allow_autostart_engine=False)
+    assert win.update_banner.isHidden() is True
+
+    fake_update = UpdateInfo(
+        current_version="0.9.3",
+        latest_version="0.10.0",
+        update_available=True,
+        release_url="https://github.com/vieiramesquita/PENOISA/releases/tag/v0.10.0",
+        release_notes="Test release notes",
+        asset_name="PENOISA-v0.10.0-Portable.exe",
+        asset_url="https://example.invalid/PENOISA-v0.10.0-Portable.exe",
+        asset_size_bytes=112_000_000,
+        install_mode="portable",
+    )
+    # Automatic check shows banner without popping modal dialog
+    win._on_update_check_done(fake_update, manual=False)
+    assert win.update_banner.isHidden() is False
+    assert "0.10.0" in win.lbl_update_banner.text()
+
+    # Skipping hides banner and suppresses future automatic banners for that version
+    win._on_skip_update_version("0.10.0")
+    assert win.update_banner.isHidden() is True
+    assert win.app_state.skipped_update_version == "0.10.0"
+    win._on_update_check_done(fake_update, manual=False)
+    assert win.update_banner.isHidden() is True
+
+    win._hotkeys.unregister_all(app)
+    win.engine.stop()
+    win.output_engine.stop()
+    win.tray.hide()
+    win.close()
+    app.processEvents()

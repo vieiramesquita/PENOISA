@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import threading
+import webbrowser
+from pathlib import Path
 from typing import Callable
 
 from PySide6.QtCore import Qt, QTimer, Signal
@@ -92,6 +95,13 @@ from penoisa.ui.hotkeys import DEFAULT_HOTKEYS, GlobalHotkeyManager
 from penoisa.ui.mascot_widget import MascotStageWidget
 from penoisa.ui.meters import DualSpectrumWidget, LevelMeterBar
 from penoisa.ui.theme import DARK_STUDIO_QSS, create_app_icon
+from penoisa.updater import (
+    UpdateInfo,
+    apply_downloaded_update,
+    check_for_updates,
+    download_update_asset,
+    update_source_checkout,
+)
 
 PRESET_ICONS: dict[str, str] = {
     "Studio Cristalino": "✨",
@@ -169,17 +179,201 @@ class _LabeledSlider(QWidget):
         self._blocking = False
 
 
+class _UpdateDialog(QDialog):
+    """Interactive release-notes viewer and 1-click self-updater dialog."""
+
+    progress_updated = Signal(int, int)
+    download_finished = Signal(str)
+    download_failed = Signal(str)
+    source_updated = Signal(bool, str)
+
+    def __init__(
+        self,
+        info: UpdateInfo,
+        on_skip: Callable[[str], None],
+        on_restart_required: Callable[[], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._info = info
+        self._on_skip = on_skip
+        self._on_restart_required = on_restart_required
+        self._cancel_event = threading.Event()
+        self._busy = False
+
+        self.setWindowTitle(t("upd_dlg_title", latest=info.latest_version))
+        self.resize(620, 440)
+        self.setStyleSheet(DARK_STUDIO_QSS)
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+
+        lbl_head = QLabel(t("upd_dlg_header", latest=info.latest_version, current=info.current_version))
+        lbl_head.setStyleSheet("font-size: 14px; font-weight: 700; color: #00d4ff;")
+        lay.addWidget(lbl_head)
+
+        if info.install_mode in ("onedir", "portable") and info.asset_name:
+            mb = info.asset_size_bytes / (1024 * 1024) if info.asset_size_bytes > 0 else 0.0
+            meta_txt = t("upd_dlg_size", name=info.asset_name, mb=mb)
+        else:
+            meta_txt = t("upd_dlg_source")
+        lbl_meta = QLabel(meta_txt)
+        lbl_meta.setObjectName("HintLabel")
+        lbl_meta.setWordWrap(True)
+        lay.addWidget(lbl_meta)
+
+        notes_box = QTextBrowser()
+        notes_box.setOpenExternalLinks(True)
+        notes_box.setMarkdown(info.release_notes or t("upd_dlg_no_notes"))
+        lay.addWidget(notes_box, 1)
+
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setVisible(False)
+        lay.addWidget(self.progress)
+
+        self.lbl_status = QLabel("")
+        self.lbl_status.setObjectName("HintLabel")
+        self.lbl_status.setVisible(False)
+        lay.addWidget(self.lbl_status)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+        self.btn_install = QPushButton(
+            t("upd_btn_download")
+            if (info.install_mode in ("onedir", "portable") and info.asset_url)
+            else t("upd_btn_git_pull")
+        )
+        self.btn_install.setObjectName("PowerButton")
+        self.btn_install.setProperty("running", "false")
+        self.btn_install.clicked.connect(self._on_install_clicked)
+
+        self.btn_github = QPushButton(t("upd_btn_github"))
+        self.btn_github.clicked.connect(lambda: webbrowser.open(info.release_url))
+
+        self.btn_skip = QPushButton(t("upd_btn_skip", ver=info.latest_version))
+        self.btn_skip.clicked.connect(self._on_skip_clicked)
+
+        self.btn_close = QPushButton(t("dlg_close"))
+        self.btn_close.clicked.connect(self.reject)
+
+        btns.addWidget(self.btn_install)
+        btns.addWidget(self.btn_github)
+        btns.addStretch(1)
+        btns.addWidget(self.btn_skip)
+        btns.addWidget(self.btn_close)
+        lay.addLayout(btns)
+
+        self.progress_updated.connect(self._on_progress)
+        self.download_finished.connect(self._on_download_finished)
+        self.download_failed.connect(self._on_download_failed)
+        self.source_updated.connect(self._on_source_updated)
+
+    def _on_skip_clicked(self) -> None:
+        self._on_skip(self._info.latest_version)
+        self.accept()
+
+    def _on_install_clicked(self) -> None:
+        if self._busy:
+            return
+        self._busy = True
+        self._cancel_event.clear()
+        self.btn_install.setEnabled(False)
+        self.btn_skip.setEnabled(False)
+        self.progress.setVisible(True)
+        self.lbl_status.setVisible(True)
+
+        if self._info.install_mode in ("onedir", "portable") and self._info.asset_url:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(0)
+            self.lbl_status.setText(t("upd_downloading", latest=self._info.latest_version, mb_done=0.0, mb_total=0.0, pct=0))
+
+            def _dl_worker() -> None:
+                try:
+                    path = download_update_asset(
+                        self._info,
+                        on_progress=lambda d, tot: self.progress_updated.emit(d, tot),
+                        cancel_event=self._cancel_event,
+                    )
+                    self.download_finished.emit(str(path))
+                except Exception as exc:
+                    self.download_failed.emit(str(exc))
+
+            threading.Thread(target=_dl_worker, daemon=True, name="penoisa-update-dl").start()
+        else:
+            self.progress.setRange(0, 0)
+            self.lbl_status.setText(t("upd_installing"))
+
+            def _git_worker() -> None:
+                ok, msg = update_source_checkout()
+                self.source_updated.emit(ok, msg)
+
+            threading.Thread(target=_git_worker, daemon=True, name="penoisa-git-update").start()
+
+    def _on_progress(self, done: int, total: int) -> None:
+        mb_done = done / (1024 * 1024)
+        mb_total = total / (1024 * 1024) if total > 0 else 0.0
+        pct = int(min(100, round((done / total) * 100))) if total > 0 else 0
+        self.progress.setValue(pct)
+        self.lbl_status.setText(
+            t("upd_downloading", latest=self._info.latest_version, mb_done=mb_done, mb_total=mb_total, pct=pct)
+        )
+
+    def _on_download_finished(self, path_str: str) -> None:
+        self.progress.setValue(100)
+        self.lbl_status.setText(t("upd_installing"))
+        ok, detail = apply_downloaded_update(self._info, Path(path_str))
+        if ok:
+            self.accept()
+            self._on_restart_required()
+        else:
+            self._on_download_failed(detail)
+
+    def _on_download_failed(self, err: str) -> None:
+        self._busy = False
+        self.btn_install.setEnabled(True)
+        self.btn_skip.setEnabled(True)
+        self.progress.setVisible(False)
+        self.lbl_status.setText(f"⚠ {err}")
+        if not self._cancel_event.is_set():
+            QMessageBox.warning(self, t("upd_failed_title"), err)
+
+    def _on_source_updated(self, ok: bool, detail: str) -> None:
+        self._busy = False
+        self.progress.setRange(0, 100)
+        self.progress.setVisible(False)
+        self.btn_install.setEnabled(True)
+        self.btn_skip.setEnabled(True)
+        if ok:
+            QMessageBox.information(
+                self,
+                t("upd_dlg_title", latest=self._info.latest_version),
+                t("upd_source_done", latest=self._info.latest_version, detail=detail),
+            )
+            self.accept()
+        else:
+            self.lbl_status.setText(f"⚠ {detail}")
+            QMessageBox.warning(self, t("upd_failed_title"), detail)
+
+    def reject(self) -> None:
+        self._cancel_event.set()
+        super().reject()
+
+
 class PenoisaMainWindow(QMainWindow):
     calibration_finished = Signal(object)
     voice_calibration_finished = Signal(object)
     test_recording_finished = Signal()
     test_playback_finished = Signal()
+    update_check_finished = Signal(object, bool)
 
     def __init__(self, allow_autostart_engine: bool = True) -> None:
         super().__init__()
         self.setWindowTitle(f"PENOISA v{__version__} — Personal Noise Filtering & Audio Improvement")
-        self.setMinimumSize(1020, 640)
-        self.resize(1080, 675)
+        self.setMinimumSize(1020, 680)
+        self.resize(1120, 725)
         self.setStyleSheet(DARK_STUDIO_QSS)
         self.setWindowIcon(create_app_icon(active=True))
 
@@ -211,11 +405,14 @@ class PenoisaMainWindow(QMainWindow):
         self._reconnecting = False
         self._transient_mascot_ticks = 0
         self._transient_mascot_msg = ""
+        self._latest_update_info: UpdateInfo | None = None
+        self._checking_updates = False
 
         self.calibration_finished.connect(self._on_calibration_done)
         self.voice_calibration_finished.connect(self._on_voice_calibration_done)
         self.test_recording_finished.connect(self._on_test_recording_done)
         self.test_playback_finished.connect(self._on_test_playback_done)
+        self.update_check_finished.connect(self._on_update_check_done)
 
         self._build_ui()
         self._setup_tray()
@@ -240,6 +437,10 @@ class PenoisaMainWindow(QMainWindow):
         if allow_autostart_engine and self.app_state.auto_start_engine:
             QTimer.singleShot(450, self._auto_start_if_ready)
 
+        # Silent background version check on startup (skipped in headless unit tests)
+        if allow_autostart_engine and self.app_state.check_updates_on_startup:
+            QTimer.singleShot(2500, lambda: self._check_updates_async(manual=False))
+
     # ------------------------------------------------------------------ UI Construction
     def _build_ui(self) -> None:
         central = QWidget()
@@ -261,13 +462,16 @@ class PenoisaMainWindow(QMainWindow):
         title_row.setSpacing(7)
         lbl_title = QLabel("PENOISA")
         lbl_title.setObjectName("TitleLabel")
-        self.lbl_version = QLabel(f"v{__version__}")
-        self.lbl_version.setToolTip(f"PENOISA v{__version__}")
+        self.lbl_version = QPushButton(f"v{__version__}")
+        self.lbl_version.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_version.setToolTip(t("tip_ver_badge", ver=__version__))
         self.lbl_version.setStyleSheet(
-            'font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; font-weight: 700; '
+            'QPushButton { font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; font-weight: 700; '
             "color: #00d4ff; background-color: #0c1926; border: 1px solid #1e4b6b; "
-            "border-radius: 5px; padding: 1px 6px;"
+            "border-radius: 5px; padding: 1px 7px; } "
+            "QPushButton:hover { border-color: #00d4ff; background-color: #12283d; }"
         )
+        self.lbl_version.clicked.connect(lambda: self._check_updates_async(manual=True))
         title_row.addWidget(lbl_title)
         title_row.addWidget(self.lbl_version, alignment=Qt.AlignmentFlag.AlignVCenter)
         title_row.addStretch(1)
@@ -335,6 +539,33 @@ class PenoisaMainWindow(QMainWindow):
         ab_lay.addWidget(self.btn_alert_action)
         self.alert_banner.setVisible(False)
         root.addWidget(self.alert_banner)
+
+        # 1c. New version alert banner (auto-shown when a newer GitHub Release is available)
+        self.update_banner = QFrame()
+        self.update_banner.setStyleSheet(
+            "QFrame { background-color: #0b2436; border: 1px solid #00d4ff; border-radius: 8px; }"
+        )
+        ub_lay = QHBoxLayout(self.update_banner)
+        ub_lay.setContentsMargins(12, 6, 10, 6)
+        ub_lay.setSpacing(8)
+        self.lbl_update_banner = QLabel("")
+        self.lbl_update_banner.setWordWrap(True)
+        self.lbl_update_banner.setStyleSheet(
+            "color: #bae6fd; font-size: 12px; font-weight: 600; border: none; background: transparent;"
+        )
+        self.btn_update_now = QPushButton(t("upd_btn_now"))
+        self.btn_update_now.clicked.connect(self._show_update_dialog)
+        self.btn_update_notes = QPushButton(t("upd_btn_notes"))
+        self.btn_update_notes.clicked.connect(self._show_update_dialog)
+        self.btn_update_dismiss = QPushButton("✕")
+        self.btn_update_dismiss.setFixedWidth(28)
+        self.btn_update_dismiss.clicked.connect(self._on_dismiss_update_banner)
+        ub_lay.addWidget(self.lbl_update_banner, 1)
+        ub_lay.addWidget(self.btn_update_now)
+        ub_lay.addWidget(self.btn_update_notes)
+        ub_lay.addWidget(self.btn_update_dismiss)
+        self.update_banner.setVisible(False)
+        root.addWidget(self.update_banner)
 
         # 2. Peripheral Routing & Calibration Card
         routing_card = QFrame()
@@ -1014,8 +1245,13 @@ class PenoisaMainWindow(QMainWindow):
         self.chk_os_startup.setChecked(is_autostart_enabled())
         self.chk_os_startup.toggled.connect(self._on_os_startup_toggled)
 
+        self.chk_auto_update = QCheckBox(t("chk_auto_update"))
+        self.chk_auto_update.setChecked(self.app_state.check_updates_on_startup)
+        self.chk_auto_update.toggled.connect(self._on_auto_update_toggled)
+
         checks_row.addWidget(self.chk_autostart_eng)
         checks_row.addWidget(self.chk_os_startup)
+        checks_row.addWidget(self.chk_auto_update)
         checks_row.addStretch(1)
         lay.addLayout(checks_row)
 
@@ -1026,9 +1262,15 @@ class PenoisaMainWindow(QMainWindow):
         self.btn_export.clicked.connect(self._on_export_presets)
         self.btn_import = QPushButton(t("btn_import"))
         self.btn_import.clicked.connect(self._on_import_presets)
+        self.btn_check_updates = QPushButton(t("btn_check_updates"))
+        self.btn_check_updates.clicked.connect(lambda: self._check_updates_async(manual=True))
+        self.lbl_update_status = QLabel("")
+        self.lbl_update_status.setObjectName("HintLabel")
         btn_row.addWidget(self.btn_shortcut)
         btn_row.addWidget(self.btn_export)
         btn_row.addWidget(self.btn_import)
+        btn_row.addWidget(self.btn_check_updates)
+        btn_row.addWidget(self.lbl_update_status)
         btn_row.addStretch(1)
         lay.addLayout(btn_row)
 
@@ -1084,6 +1326,10 @@ class PenoisaMainWindow(QMainWindow):
             self._tray_preset_actions[pname] = pa
 
         menu.addSeparator()
+        self.act_tray_updates = QAction(t("tray_check_updates"), self)
+        self.act_tray_updates.triggered.connect(lambda: (self._restore_from_tray(), self._check_updates_async(manual=True)))
+        menu.addAction(self.act_tray_updates)
+
         self.act_tray_quit = QAction(t("tray_quit"), self)
         self.act_tray_quit.triggered.connect(self._quit_app)
         menu.addAction(self.act_tray_quit)
@@ -1241,9 +1487,22 @@ class PenoisaMainWindow(QMainWindow):
         self.lbl_lang_field.setText(t("lbl_language"))
         self.chk_autostart_eng.setText(t("chk_autostart_eng"))
         self.chk_os_startup.setText(t("chk_os_startup"))
+        self.chk_auto_update.setText(t("chk_auto_update"))
         self.btn_shortcut.setText(t("btn_shortcut"))
         self.btn_export.setText(t("btn_export"))
         self.btn_import.setText(t("btn_import"))
+        self.btn_check_updates.setText(t("btn_check_updates"))
+        self.btn_update_now.setText(t("upd_btn_now"))
+        self.btn_update_notes.setText(t("upd_btn_notes"))
+        self.lbl_version.setToolTip(t("tip_ver_badge", ver=__version__))
+        if self._latest_update_info and self._latest_update_info.update_available:
+            self.lbl_update_banner.setText(
+                t(
+                    "upd_banner",
+                    latest=self._latest_update_info.latest_version,
+                    current=self._latest_update_info.current_version,
+                )
+            )
         self.chk_hotkeys.setText(t("chk_hotkeys"))
         for act, lbl in self._hk_action_labels:
             if act.startswith("preset:"):
@@ -1289,6 +1548,7 @@ class PenoisaMainWindow(QMainWindow):
         self.tray_presets_menu.setTitle(t("tray_presets"))
         for pname, pa in self._tray_preset_actions.items():
             pa.setText(preset_display_name(pname))
+        self.act_tray_updates.setText(t("tray_check_updates"))
         self.act_tray_quit.setText(t("tray_quit"))
 
     def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
@@ -1833,6 +2093,88 @@ class PenoisaMainWindow(QMainWindow):
         self.app_state.auto_start_engine = checked
         save_app_state(self.app_state)
 
+    def _on_auto_update_toggled(self, checked: bool) -> None:
+        self.app_state.check_updates_on_startup = checked
+        save_app_state(self.app_state)
+
+    def _check_updates_async(self, manual: bool = False) -> None:
+        if self._checking_updates:
+            return
+        self._checking_updates = True
+        self.btn_check_updates.setEnabled(False)
+        if manual:
+            self.lbl_update_status.setText(t("upd_checking"))
+            self.lbl_update_status.setStyleSheet("color: #79c0ff; font-size: 11px;")
+
+        def _worker() -> None:
+            info = check_for_updates(current_version=__version__)
+            self.update_check_finished.emit(info, manual)
+
+        threading.Thread(target=_worker, daemon=True, name="penoisa-update-check").start()
+
+    def _on_update_check_done(self, info: UpdateInfo, manual: bool) -> None:
+        self._checking_updates = False
+        self.btn_check_updates.setEnabled(True)
+        self._latest_update_info = info
+
+        if info.error:
+            if manual:
+                self.lbl_update_status.setText(t("upd_check_err", err=info.error))
+                self.lbl_update_status.setStyleSheet("color: #f59e0b; font-size: 11px;")
+            return
+
+        if info.update_available:
+            self.lbl_update_banner.setText(
+                t("upd_banner", latest=info.latest_version, current=info.current_version)
+            )
+            self.lbl_version.setStyleSheet(
+                'QPushButton { font-family: "Cascadia Code", Consolas, monospace; font-size: 11px; font-weight: 700; '
+                "color: #4ade80; background-color: #0b2618; border: 1px solid #22c55e; "
+                "border-radius: 5px; padding: 1px 7px; } "
+                "QPushButton:hover { border-color: #4ade80; background-color: #123b25; }"
+            )
+            self.lbl_update_status.setText(f"🚀 v{info.latest_version}")
+            self.lbl_update_status.setStyleSheet("color: #4ade80; font-size: 11px; font-weight: 700;")
+
+            skipped = (not manual) and (self.app_state.skipped_update_version == info.latest_version)
+            if not skipped:
+                self.update_banner.setVisible(True)
+                if not manual and QSystemTrayIcon.isSystemTrayAvailable() and self.tray.isVisible():
+                    self.tray.showMessage(
+                        t("upd_tray_title", latest=info.latest_version),
+                        t("upd_tray_msg", latest=info.latest_version, current=info.current_version),
+                        QSystemTrayIcon.MessageIcon.Information,
+                        4500,
+                    )
+            if manual:
+                self._show_update_dialog()
+        else:
+            self.update_banner.setVisible(False)
+            self.lbl_update_status.setText(t("upd_up_to_date", ver=info.current_version))
+            self.lbl_update_status.setStyleSheet("color: #56d364; font-size: 11px;")
+            if manual:
+                self._set_mascot_flash(t("upd_up_to_date", ver=info.current_version), seconds=3.5)
+
+    def _on_dismiss_update_banner(self) -> None:
+        self.update_banner.setVisible(False)
+
+    def _on_skip_update_version(self, version: str) -> None:
+        self.app_state.skipped_update_version = version
+        save_app_state(self.app_state)
+        self.update_banner.setVisible(False)
+
+    def _show_update_dialog(self) -> None:
+        if self._latest_update_info is None or not self._latest_update_info.update_available:
+            self._check_updates_async(manual=True)
+            return
+        dlg = _UpdateDialog(
+            info=self._latest_update_info,
+            on_skip=self._on_skip_update_version,
+            on_restart_required=self._quit_app,
+            parent=self,
+        )
+        dlg.exec()
+
     def _on_os_startup_toggled(self, checked: bool) -> None:
         ok, msg = set_autostart(checked)
         if not ok:
@@ -2250,7 +2592,7 @@ class PenoisaMainWindow(QMainWindow):
                 self.resize(self.width(), 920)
         else:
             self.btn_advanced_drawer.setText(t("drawer_closed"))
-            self.resize(self.width(), 675)
+            self.resize(self.width(), 725)
 
     def _update_telemetry(self) -> None:
         if self.engine.is_calibrating:

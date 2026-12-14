@@ -3,6 +3,18 @@
 All notable changes to **PENOISA** will be documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [0.9.3] - 2026-12-14
+
+### Added
+- **Built-in Version Check, New Version Alert & Self-Updater (`penoisa/updater.py`, `penoisa/ui/main_window.py`):**
+  - **Silent Background Version Check:** queries GitHub Releases (`/releases/latest`) asynchronously on startup (configurable via `🔄 Check for updates on startup` in **System & Hotkeys**) using Python stdlib only (zero extra binary bloat).
+  - **New Version Alert Banner & Clickable Version Badge:** displays a clean neon alert bar (`🚀 New PENOISA update available: vX.Y.Z`) with **`⬇ Update Now`**, **`📋 Notes`**, and dismiss/skip controls, plus System Tray notification and a clickable header `vX.Y.Z` badge (and tray menu shortcut) for on-demand checks.
+  - **1-Click Interactive Self-Updater (`_UpdateDialog`):** renders Markdown release notes, streams the matching Windows package (`-Windows-x64.zip` for fast-launch folder installs or `-Portable.exe` for single-file installs) with live MB/% progress and binary header (`PK`/`MZ`) verification, safely swaps files after exit and relaunches the new version automatically (and supports `git pull --ff-only` when running from a clean source checkout).
+  - Added full 5-language translations (`en`, `pt-BR`, `fr`, `es`, `ru`) and unit tests covering semver parsing, asset matching, update banner visibility, and version skipping (`45/45` passing).
+
+### Changed
+- Increased default collapsed window height slightly (`675px → 725px`) so the 13-pad Soundboard has comfortable breathing room on launch.
+
 ## [0.9.2] - 2026-12-12
 
 ### Added

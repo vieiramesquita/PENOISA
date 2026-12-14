@@ -19,6 +19,7 @@ hiddenimports = [
     "penoisa.paths",
     "penoisa.platform_info",
     "penoisa.system_integration",
+    "penoisa.updater",
     "penoisa.audio.loopback",
     "penoisa.audio.linux_virtual",
     "penoisa.dsp.aec",

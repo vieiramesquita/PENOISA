@@ -152,6 +152,8 @@ class AppState(BaseModel):
     hotkeys_enabled: bool = True
     start_minimized: bool = False
     language: str = "en"
+    check_updates_on_startup: bool = True
+    skipped_update_version: str = ""
 
 
 class OutputProfile(BaseModel):

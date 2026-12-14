@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.9.2-00d4ff?style=for-the-badge" alt="Version 0.9.2" />
+  <img src="https://img.shields.io/badge/version-0.9.3-00d4ff?style=for-the-badge" alt="Version 0.9.3" />
   <img src="https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12" />
   <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20WSL2-WASAPI%20%2F%20PipeWire-22c55e?style=for-the-badge" alt="Cross-Platform" />
   <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT--BR%20%7C%20FR%20%7C%20ES%20%7C%20RU-f59e0b?style=for-the-badge" alt="5 Languages" />
@@ -72,7 +72,7 @@
 - **Frictionless Daily Driver:**
   - **Global Hotkeys (`Ctrl+Alt+1..8`, `Ctrl+Alt+B`, `Ctrl+Alt+M`)** via native Win32 (works in games & Discord without Alt+Tab).
   - **Test 5s (`⏺ Test 5s`):** records 5 seconds of your fully processed voice and plays it back so you hear exactly what your friends hear.
-  - **USB Hot-Plug Auto-Reconnect**, **Custom User Presets** (Save/Delete/Export/Import JSON), **Auto-Start minimized to System Tray**, and silent launcher (`scripts/PENOISA_Silent.vbs`).
+  - **USB Hot-Plug Auto-Reconnect**, **Custom User Presets** (Save/Delete/Export/Import JSON), **Built-in GitHub Version Check & 1-Click Self-Updater**, **Auto-Start minimized to System Tray**, and silent launcher (`scripts/PENOISA_Silent.vbs`).
 - **Cross-Platform Integration (Discord / OBS / Meet):**
   - **Windows:** automatic VB-Audio Virtual Cable diagnostics (`CABLE Output`, 48 kHz) + WASAPI Shared Mode.
   - **Linux (PipeWire / PulseAudio) & WSL2 (WSLg):** 1-click creation of **`PENOISA_Virtual_Mic`** and **`PENOISA_Music_Enhancer`** via `pactl`.
@@ -83,8 +83,8 @@
 
 Grab the ready-to-run compiled build from **[GitHub Releases](https://github.com/vieiramesquita/PENOISA/releases/latest)**:
 
-- **`PENOISA-v0.9.2-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
-- **`PENOISA-v0.9.2-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
+- **`PENOISA-v0.9.3-Windows-x64.zip`** *(Recommended — launches in < 1s)*: extract and double-click **`PENOISA.exe`**.
+- **`PENOISA-v0.9.3-Portable.exe`** *(Single-file portable)*: one standalone `.exe` with Penosa's icon — just download and run!
 
 > **First time on Windows:** install [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) (PENOISA automatically checks your setup and guides you in 2 clicks to wire it into Discord, OBS, or Meet).
 >
@@ -133,6 +133,7 @@ uv run pytest -v
 
 See the full release history in **[CHANGELOG.md](CHANGELOG.md)**.
 
+- **`v0.9.3`** — Built-in **Version Check, New Version Alert Banner & 1-Click Self-Updater** via GitHub Releases (supports fast-launch `.zip`, single-file `-Portable.exe`, and clean `git pull` source checkouts, with live progress and 5-language UI).
 - **`v0.9.2`** — **Adaptive Environment Shield:** target-speaker voiceprint isolation (`🗣 Learn My Voice 4s` + auto mode) to reject extra voices (children, family, TV), 2 ms impact/door-slam suppressor, dynamic truck/car sub-rumble guard, and continuous ambient noise floor tracking.
 - **`v0.9.1.1`** — Added live app version badge (`vX.Y.Z`) in the header bar, window title, and System Tray tooltip.
 - **`v0.9.1`** — Critical AEC shadow-filter & strict energy-reduction fix preventing synthetic echo injection on sealed earbuds/isolated headphones (`||e|| ≤ ||d||`).
